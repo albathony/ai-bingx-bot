@@ -1,36 +1,25 @@
 import os
-import time
-import threading
 from datetime import datetime
 import pytz
 import ccxt
 import pandas as pd
 import numpy as np
-from flask import Flask
 
-app = Flask(__name__)
-
-@app.route('/')
-def home():
-    return "AI Pro BingX Bot is Awake & Running 24/7!"
-
-# --- AMBIL KUNCI API DARI SERVER RENDER ---
 API_KEY = os.environ.get("BINGX_API_KEY")
 SECRET_KEY = os.environ.get("BINGX_SECRET_KEY")
 
-# --- PENGATURAN PARAMETER PROFESIONAL ---
 SYMBOL = "BTC/USDT:USDT"
 TIMEFRAME = "15m"
 LEVERAGE = 2
-MODAL_PERSEN = 0.50      # Menggunakan 50% saldo tersedia per posisi
+MODAL_PERSEN = 0.50
 EMA_LEN = 200
 VOL_LEN = 20
-ENTRY_VOL_MULT = 2.0     # Masuk jika volume > 2x rata-rata
-EXIT_VOL_MULT = 1.0      # Keluar jika volume balik arah >= volume masuk
-ADX_THRESHOLD = 25       # Minimal kekuatan tren
-ATR_MULT = 2.5           # Pengunci profit otomatis (Trailing Stop)
-HARD_SL_PERSEN = 0.025   # Pengaman fisik di server BingX (-2.5%)
-USE_SESSION = True       # Aktif jam ramai lembaga (14:00 - 02:00 WIB)
+ENTRY_VOL_MULT = 2.0
+EXIT_VOL_MULT = 1.0
+ADX_THRESHOLD = 25
+ATR_MULT = 2.5
+HARD_SL_PERSEN = 0.025
+USE_SESSION = True
 
 exchange = ccxt.bingx({
     'apiKey': API_KEY,
@@ -38,10 +27,6 @@ exchange = ccxt.bingx({
     'enableRateLimit': True,
     'options': {'defaultType': 'swap'}
 })
-
-entry_volume = None
-trail_stop = None
-dca_used = False
 
 def in_active_session():
     if not USE_SESSION:
@@ -54,14 +39,12 @@ def calculate_indicators(df):
     df['ema200'] = df['close'].ewm(span=EMA_LEN, adjust=False).mean()
     df['avg_vol'] = df['volume'].rolling(window=VOL_LEN).mean()
     
-    # RSI 14
     delta = df['close'].diff()
     gain = (delta.where(delta > 0, 0)).rolling(window=14).mean()
     loss = (-delta.where(delta < 0, 0)).rolling(window=14).mean()
     rs = gain / loss
     df['rsi'] = 100 - (100 / (1 + rs))
     
-    # ATR & ADX 14
     high_low = df['high'] - df['low']
     high_close = np.abs(df['high'] - df['close'].shift())
     low_close = np.abs(df['low'] - df['close'].shift())
@@ -90,7 +73,7 @@ def get_order_amount(price):
     balance = exchange.fetch_balance()
     usdt_free = float(balance['USDT']['free'])
     trade_usdt = usdt_free * MODAL_PERSEN * LEVERAGE
-    if trade_usdt < 11:  # Minimal order BingX > 10 USDT
+    if trade_usdt < 11:
         return 0
     return round(trade_usdt / price, 4)
 
@@ -116,115 +99,79 @@ def close_position_safely(side, contracts):
     except Exception as e:
         print("Error tutup posisi:", e)
 
-def run_ai_bot():
-    global entry_volume, trail_stop, dca_used
+def run_once():
     try:
         exchange.set_leverage(LEVERAGE, SYMBOL, params={"side": "LONG"})
         exchange.set_leverage(LEVERAGE, SYMBOL, params={"side": "SHORT"})
-    except Exception as e:
-        print("Info Leverage:", e)
+    except Exception:
+        pass
 
-    while True:
-        try:
-            ohlcv = exchange.fetch_ohlcv(SYMBOL, timeframe=TIMEFRAME, limit=250)
-            df = pd.DataFrame(ohlcv, columns=['timestamp', 'open', 'high', 'low', 'close', 'volume'])
-            df = calculate_indicators(df)
-            
-            curr = df.iloc[-1]
-            prev = df.iloc[-2]
-            
-            price = curr['close']
-            vol = curr['volume']
-            avg_vol = prev['avg_vol']
-            ema200 = curr['ema200']
-            adx = curr['adx']
-            atr = curr['atr']
-            rsi = curr['rsi']
-            
-            is_bullish = curr['close'] > curr['open']
-            is_bearish = curr['close'] < curr['open']
-            is_vol_spike = vol > (avg_vol * ENTRY_VOL_MULT)
-            is_strong_trend = adx > ADX_THRESHOLD
-            active_session = in_active_session()
-            
-            side, contracts, entry_price = get_position()
+    ohlcv = exchange.fetch_ohlcv(SYMBOL, timeframe=TIMEFRAME, limit=250)
+    df = pd.DataFrame(ohlcv, columns=['timestamp', 'open', 'high', 'low', 'close', 'volume'])
+    df = calculate_indicators(df)
+    
+    c = df.iloc[-2]
+    price = c['close']
+    vol = c['volume']
+    avg_vol = c['avg_vol']
+    ema200 = c['ema200']
+    adx = c['adx']
+    atr = c['atr']
+    rsi = c['rsi']
+    
+    is_bullish = c['close'] > c['open']
+    is_bearish = c['close'] < c['open']
+    is_vol_spike = vol > (avg_vol * ENTRY_VOL_MULT)
+    is_strong_trend = adx > ADX_THRESHOLD
+    active_session = in_active_session()
+    
+    side, contracts, entry_price = get_position()
+    print(f"[{datetime.now()}] Cek Pasar | Harga: {price} | Vol: {vol:.1f} vs Avg: {avg_vol:.1f} | Posisi: {side}")
 
-            # Pemulihan otomatis jika server Render baru restart saat ada posisi terbuka
-            if side is not None and trail_stop is None:
-                entry_volume = avg_vol * ENTRY_VOL_MULT
-                trail_stop = (price - atr * ATR_MULT) if side == 'long' else (price + atr * ATR_MULT)
+    # 1. Keluar Posisi
+    if side == 'long':
+        trail_stop = c['high'] - (atr * ATR_MULT)
+        vol_exit = is_bearish and (vol >= avg_vol * ENTRY_VOL_MULT * EXIT_VOL_MULT)
+        if vol_exit or (price < trail_stop):
+            close_position_safely('long', contracts)
+            print("TUTUP LONG")
+            return
 
-            # --- 1. LOGIKA KELUAR POSISI ---
-            if side == 'long':
-                new_stop = curr['high'] - (atr * ATR_MULT)
-                trail_stop = max(trail_stop, new_stop)
-                vol_exit = is_bearish and (vol >= entry_volume * EXIT_VOL_MULT)
-                
-                if vol_exit or (price < trail_stop):
-                    close_position_safely('long', contracts)
-                    print(f"[{datetime.now()}] TUTUP LONG di {price}")
-                    entry_volume = None
-                    trail_stop = None
-                    dca_used = False
+    elif side == 'short':
+        trail_stop = c['low'] + (atr * ATR_MULT)
+        vol_exit = is_bullish and (vol >= avg_vol * ENTRY_VOL_MULT * EXIT_VOL_MULT)
+        if vol_exit or (price > trail_stop):
+            close_position_safely('short', contracts)
+            print("TUTUP SHORT")
+            return
 
-            elif side == 'short':
-                new_stop = curr['low'] + (atr * ATR_MULT)
-                trail_stop = min(trail_stop, new_stop)
-                vol_exit = is_bullish and (vol >= entry_volume * EXIT_VOL_MULT)
-                
-                if vol_exit or (price > trail_stop):
-                    close_position_safely('short', contracts)
-                    print(f"[{datetime.now()}] TUTUP SHORT di {price}")
-                    entry_volume = None
-                    trail_stop = None
-                    dca_used = False
+    # 2. Masuk Posisi Utama
+    if side is None and active_session and is_strong_trend and is_vol_spike:
+        qty = get_order_amount(price)
+        if qty > 0:
+            if (price > ema200) and is_bullish:
+                exchange.create_market_buy_order(SYMBOL, qty, params={"positionSide": "LONG"})
+                place_hard_stop_loss('long', qty, price)
+                print("BUKA LONG")
+            elif (price < ema200) and is_bearish:
+                exchange.create_market_sell_order(SYMBOL, qty, params={"positionSide": "SHORT"})
+                place_hard_stop_loss('short', qty, price)
+                print("BUKA SHORT")
 
-            # --- 2. LOGIKA MASUK POSISI UTAMA ---
-            if side is None and active_session and is_strong_trend and is_vol_spike:
-                qty = get_order_amount(price)
-                if qty > 0:
-                    if (price > ema200) and is_bullish:
-                        exchange.create_market_buy_order(SYMBOL, qty, params={"positionSide": "LONG"})
-                        place_hard_stop_loss('long', qty, price)
-                        entry_volume = vol
-                        trail_stop = price - (atr * ATR_MULT)
-                        dca_used = False
-                        print(f"[{datetime.now()}] BUKA LONG di {price}")
-                    elif (price < ema200) and is_bearish:
-                        exchange.create_market_sell_order(SYMBOL, qty, params={"positionSide": "SHORT"})
-                        place_hard_stop_loss('short', qty, price)
-                        entry_volume = vol
-                        trail_stop = price + (atr * ATR_MULT)
-                        dca_used = False
-                        print(f"[{datetime.now()}] BUKA SHORT di {price}")
+    # 3. Smart DCA
+    elif side == 'long' and active_session and (rsi < 30) and is_bullish and is_vol_spike:
+        qty = get_order_amount(price)
+        if qty > 0:
+            exchange.create_market_buy_order(SYMBOL, qty, params={"positionSide": "LONG"})
+            place_hard_stop_loss('long', contracts + qty, entry_price)
+            print("SMART DCA LONG")
 
-            # --- 3. LOGIKA SMART DCA ---
-            if side == 'long' and not dca_used and active_session and (rsi < 30) and is_bullish and is_vol_spike:
-                qty = get_order_amount(price)
-                if qty > 0:
-                    exchange.create_market_buy_order(SYMBOL, qty, params={"positionSide": "LONG"})
-                    place_hard_stop_loss('long', contracts + qty, entry_price)
-                    entry_volume = max(entry_volume or 0, vol)
-                    dca_used = True
-                    print(f"[{datetime.now()}] SMART DCA LONG di {price}")
-
-            elif side == 'short' and not dca_used and active_session and (rsi > 70) and is_bearish and is_vol_spike:
-                qty = get_order_amount(price)
-                if qty > 0:
-                    exchange.create_market_sell_order(SYMBOL, qty, params={"positionSide": "SHORT"})
-                    place_hard_stop_loss('short', contracts + qty, entry_price)
-                    entry_volume = max(entry_volume or 0, vol)
-                    dca_used = True
-                    print(f"[{datetime.now()}] SMART DCA SHORT di {price}")
-
-        except Exception as e:
-            print("Error loop:", e)
-        
-        time.sleep(10)
+    elif side == 'short' and active_session and (rsi > 70) and is_bearish and is_vol_spike:
+        qty = get_order_amount(price)
+        if qty > 0:
+            exchange.create_market_sell_order(SYMBOL, qty, params={"positionSide": "SHORT"})
+            place_hard_stop_loss('short', contracts + qty, entry_price)
+            print("SMART DCA SHORT")
 
 if __name__ == "__main__":
-    t = threading.Thread(target=run_ai_bot)
-    t.daemon = True
-    t.start()
-    port = int(os.environ.get("PORT", 10000))
-    app.run(host="0.0.0.0", port=port)
+    run_once()
