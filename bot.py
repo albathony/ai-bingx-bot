@@ -128,22 +128,26 @@ def run_once():
     side, contracts, entry_price = get_position()
     print(f"[{datetime.now()}] Cek Pasar | Harga: {price} | Vol: {vol:.1f} vs Avg: {avg_vol:.1f} | Posisi: {side}")
 
-    # 1. Keluar Posisi
-    if side == 'long':
-        trail_stop = c['high'] - (atr * ATR_MULT)
-        vol_exit = is_bearish and (vol >= avg_vol * ENTRY_VOL_MULT * EXIT_VOL_MULT)
-        if vol_exit or (price < trail_stop):
-            close_position_safely('long', contracts)
-            print("TUTUP LONG")
-            return
+    # 1. Keluar Posisi (Pro Chandelier High-Water Mark Trailing)
+    if side is not None:
+        recent_df = df.iloc[-40:]
+        if side == 'long':
+            highest_since_entry = max(entry_price, recent_df['high'].max())
+            trail_stop = highest_since_entry - (atr * ATR_MULT)
+            vol_exit = is_bearish and (vol >= avg_vol * ENTRY_VOL_MULT * EXIT_VOL_MULT)
+            if vol_exit or (price < trail_stop):
+                close_position_safely('long', contracts)
+                print(f"TUTUP LONG | Puncak: {highest_since_entry} | Trail: {trail_stop:.1f}")
+                return
 
-    elif side == 'short':
-        trail_stop = c['low'] + (atr * ATR_MULT)
-        vol_exit = is_bullish and (vol >= avg_vol * ENTRY_VOL_MULT * EXIT_VOL_MULT)
-        if vol_exit or (price > trail_stop):
-            close_position_safely('short', contracts)
-            print("TUTUP SHORT")
-            return
+        elif side == 'short':
+            lowest_since_entry = min(entry_price, recent_df['low'].min())
+            trail_stop = lowest_since_entry + (atr * ATR_MULT)
+            vol_exit = is_bullish and (vol >= avg_vol * ENTRY_VOL_MULT * EXIT_VOL_MULT)
+            if vol_exit or (price > trail_stop):
+                close_position_safely('short', contracts)
+                print(f"TUTUP SHORT | Lembah: {lowest_since_entry} | Trail: {trail_stop:.1f}")
+                return
 
     # 2. Masuk Posisi Utama
     if side is None and active_session and is_strong_trend and is_vol_spike:
