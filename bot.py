@@ -38,7 +38,6 @@ def in_active_session():
 def get_valid_symbols():
     markets = exchange.load_markets()
     symbols = ["BTC/USDT:USDT"]
-    # Cari simbol emas yang aktif di Perpetual Futures BingX
     for gold_cand in ["XAUT/USDT:USDT", "PAXG/USDT:USDT", "GOLD/USDT:USDT"]:
         if gold_cand in markets and markets[gold_cand].get('active', True):
             symbols.append(gold_cand)
@@ -140,13 +139,18 @@ def run_once():
             atr = c['atr']
             rsi = c['rsi']
             
+            # Anatomi Candle: Pastikan badan candle solid >= 45% dari total ekor atas-bawah
+            candle_range = c['high'] - c['low']
+            candle_body = abs(c['close'] - c['open'])
+            is_solid_candle = (candle_body / candle_range) >= 0.45 if candle_range > 0 else False
+            
             is_bullish = c['close'] > c['open']
             is_bearish = c['close'] < c['open']
             is_vol_spike = vol > (avg_vol * ENTRY_VOL_MULT)
             is_strong_trend = adx > ADX_THRESHOLD
             
             status_pos = active_side if active_sym == sym else "None"
-            print(f"[{datetime.now()}] {sym} | Harga: {price} | Vol: {vol:.1f} vs Avg: {avg_vol:.1f} | Posisi: {status_pos}")
+            print(f"[{datetime.now()}] {sym} | Harga: {price} | Vol: {vol:.1f} vs Avg: {avg_vol:.1f} | RSI: {rsi:.1f} | Posisi: {status_pos}")
 
             # 1. Keluar Posisi
             if active_sym == sym:
@@ -186,16 +190,16 @@ def run_once():
                         print(f"SMART DCA SHORT {sym}")
                         return
 
-            # 2. Masuk Posisi Utama
-            elif active_sym is None and active_session and is_strong_trend and is_vol_spike:
+            # 2. Masuk Posisi Utama (Dengan Anti-Pucuk RSI & Candle Solid >= 45%)
+            elif active_sym is None and active_session and is_strong_trend and is_vol_spike and is_solid_candle:
                 qty = get_order_amount(sym, price)
                 if qty > 0:
-                    if (price > ema200) and is_bullish:
+                    if (price > ema200) and is_bullish and (rsi < 75):
                         exchange.create_market_buy_order(sym, qty, params={"positionSide": "LONG"})
                         place_hard_stop_loss(sym, 'long', qty, price)
                         print(f"BUKA LONG {sym}")
                         return
-                    elif (price < ema200) and is_bearish:
+                    elif (price < ema200) and is_bearish and (rsi > 25):
                         exchange.create_market_sell_order(sym, qty, params={"positionSide": "SHORT"})
                         place_hard_stop_loss(sym, 'short', qty, price)
                         print(f"BUKA SHORT {sym}")
@@ -204,7 +208,7 @@ def run_once():
         except Exception as e:
             print(f"Error pada {sym}:", e)
         
-        time.sleep(2)  # Jeda aman 2 detik antar koin agar tidak kena limit BingX
+        time.sleep(2)
 
 if __name__ == "__main__":
     run_once()
