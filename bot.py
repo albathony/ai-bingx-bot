@@ -8,7 +8,9 @@ import numpy as np
 API_KEY = os.environ.get("BINGX_API_KEY")
 SECRET_KEY = os.environ.get("BINGX_SECRET_KEY")
 
-SYMBOL = "BTC/USDT:USDT"
+# --- DAFTAR KOIN YANG DIPANTAU (MODE BERGANTIAN / MAX 1 POSISI AKTIF) ---
+SYMBOLS = ["BTC/USDT:USDT", "XAUT/USDT:USDT"]
+
 TIMEFRAME = "15m"
 LEVERAGE = 2
 MODAL_PERSEN = 0.50
@@ -61,121 +63,134 @@ def calculate_indicators(df):
     df['adx'] = dx.rolling(window=14).mean()
     return df
 
-def get_position():
-    positions = exchange.fetch_positions([SYMBOL])
+def get_active_position_any():
+    positions = exchange.fetch_positions(SYMBOLS)
     for pos in positions:
         contracts = float(pos.get('contracts', 0))
         if contracts > 0:
-            return pos['side'], contracts, float(pos.get('entryPrice', 0))
-    return None, 0, 0
+            return pos['symbol'], pos['side'], contracts, float(pos.get('entryPrice', 0))
+    return None, None, 0, 0
 
-def get_order_amount(price):
+def get_order_amount(symbol, price):
     balance = exchange.fetch_balance()
     usdt_free = float(balance['USDT']['free'])
     trade_usdt = usdt_free * MODAL_PERSEN * LEVERAGE
     if trade_usdt < 11:
         return 0
-    return round(trade_usdt / price, 4)
+    return float(exchange.amount_to_precision(symbol, trade_usdt / price))
 
-def place_hard_stop_loss(side, qty, entry_price):
+def place_hard_stop_loss(symbol, side, qty, entry_price):
     try:
-        exchange.cancel_all_orders(SYMBOL)
+        exchange.cancel_all_orders(symbol)
         if side == 'long':
-            sl_price = round(entry_price * (1 - HARD_SL_PERSEN), 1)
-            exchange.create_order(SYMBOL, 'STOP_MARKET', 'sell', qty, None, {'stopPrice': sl_price, 'positionSide': 'LONG'})
+            sl_price = float(exchange.price_to_precision(symbol, entry_price * (1 - HARD_SL_PERSEN)))
+            exchange.create_order(symbol, 'STOP_MARKET', 'sell', qty, None, {'stopPrice': sl_price, 'positionSide': 'LONG'})
         elif side == 'short':
-            sl_price = round(entry_price * (1 + HARD_SL_PERSEN), 1)
-            exchange.create_order(SYMBOL, 'STOP_MARKET', 'buy', qty, None, {'stopPrice': sl_price, 'positionSide': 'SHORT'})
+            sl_price = float(exchange.price_to_precision(symbol, entry_price * (1 + HARD_SL_PERSEN)))
+            exchange.create_order(symbol, 'STOP_MARKET', 'buy', qty, None, {'stopPrice': sl_price, 'positionSide': 'SHORT'})
     except Exception as e:
-        print("Info Hard SL:", e)
+        print(f"Info Hard SL {symbol}:", e)
 
-def close_position_safely(side, contracts):
+def close_position_safely(symbol, side, contracts):
     try:
-        exchange.cancel_all_orders(SYMBOL)
+        exchange.cancel_all_orders(symbol)
         if side == 'long':
-            exchange.create_market_sell_order(SYMBOL, contracts, params={"positionSide": "LONG"})
+            exchange.create_market_sell_order(symbol, contracts, params={"positionSide": "LONG"})
         elif side == 'short':
-            exchange.create_market_buy_order(SYMBOL, contracts, params={"positionSide": "SHORT"})
+            exchange.create_market_buy_order(symbol, contracts, params={"positionSide": "SHORT"})
     except Exception as e:
-        print("Error tutup posisi:", e)
+        print(f"Error tutup posisi {symbol}:", e)
 
 def run_once():
-    try:
-        exchange.set_leverage(LEVERAGE, SYMBOL, params={"side": "LONG"})
-        exchange.set_leverage(LEVERAGE, SYMBOL, params={"side": "SHORT"})
-    except Exception:
-        pass
+    exchange.load_markets()
+    for sym in SYMBOLS:
+        try:
+            exchange.set_leverage(LEVERAGE, sym, params={"side": "LONG"})
+            exchange.set_leverage(LEVERAGE, sym, params={"side": "SHORT"})
+        except Exception:
+            pass
 
-    ohlcv = exchange.fetch_ohlcv(SYMBOL, timeframe=TIMEFRAME, limit=250)
-    df = pd.DataFrame(ohlcv, columns=['timestamp', 'open', 'high', 'low', 'close', 'volume'])
-    df = calculate_indicators(df)
-    
-    c = df.iloc[-2]
-    price = c['close']
-    vol = c['volume']
-    avg_vol = c['avg_vol']
-    ema200 = c['ema200']
-    adx = c['adx']
-    atr = c['atr']
-    rsi = c['rsi']
-    
-    is_bullish = c['close'] > c['open']
-    is_bearish = c['close'] < c['open']
-    is_vol_spike = vol > (avg_vol * ENTRY_VOL_MULT)
-    is_strong_trend = adx > ADX_THRESHOLD
+    active_sym, active_side, active_contracts, active_entry = get_active_position_any()
     active_session = in_active_session()
-    
-    side, contracts, entry_price = get_position()
-    print(f"[{datetime.now()}] Cek Pasar | Harga: {price} | Vol: {vol:.1f} vs Avg: {avg_vol:.1f} | Posisi: {side}")
 
-    # 1. Keluar Posisi (Pro Chandelier High-Water Mark Trailing)
-    if side is not None:
-        recent_df = df.iloc[-40:]
-        if side == 'long':
-            highest_since_entry = max(entry_price, recent_df['high'].max())
-            trail_stop = highest_since_entry - (atr * ATR_MULT)
-            vol_exit = is_bearish and (vol >= avg_vol * ENTRY_VOL_MULT * EXIT_VOL_MULT)
-            if vol_exit or (price < trail_stop):
-                close_position_safely('long', contracts)
-                print(f"TUTUP LONG | Puncak: {highest_since_entry} | Trail: {trail_stop:.1f}")
-                return
+    for sym in SYMBOLS:
+        try:
+            ohlcv = exchange.fetch_ohlcv(sym, timeframe=TIMEFRAME, limit=250)
+            df = pd.DataFrame(ohlcv, columns=['timestamp', 'open', 'high', 'low', 'close', 'volume'])
+            df = calculate_indicators(df)
+            
+            c = df.iloc[-2]
+            price = c['close']
+            vol = c['volume']
+            avg_vol = c['avg_vol']
+            ema200 = c['ema200']
+            adx = c['adx']
+            atr = c['atr']
+            rsi = c['rsi']
+            
+            is_bullish = c['close'] > c['open']
+            is_bearish = c['close'] < c['open']
+            is_vol_spike = vol > (avg_vol * ENTRY_VOL_MULT)
+            is_strong_trend = adx > ADX_THRESHOLD
+            
+            status_pos = active_side if active_sym == sym else "None"
+            print(f"[{datetime.now()}] {sym} | Harga: {price} | Vol: {vol:.1f} vs Avg: {avg_vol:.1f} | Posisi: {status_pos}")
 
-        elif side == 'short':
-            lowest_since_entry = min(entry_price, recent_df['low'].min())
-            trail_stop = lowest_since_entry + (atr * ATR_MULT)
-            vol_exit = is_bullish and (vol >= avg_vol * ENTRY_VOL_MULT * EXIT_VOL_MULT)
-            if vol_exit or (price > trail_stop):
-                close_position_safely('short', contracts)
-                print(f"TUTUP SHORT | Lembah: {lowest_since_entry} | Trail: {trail_stop:.1f}")
-                return
+            # 1. Keluar Posisi (Jika koin ini sedang memegang posisi)
+            if active_sym == sym:
+                recent_df = df.iloc[-40:]
+                if active_side == 'long':
+                    highest_since_entry = max(active_entry, recent_df['high'].max())
+                    trail_stop = highest_since_entry - (atr * ATR_MULT)
+                    vol_exit = is_bearish and (vol >= avg_vol * ENTRY_VOL_MULT * EXIT_VOL_MULT)
+                    if vol_exit or (price < trail_stop):
+                        close_position_safely(sym, 'long', active_contracts)
+                        print(f"TUTUP LONG {sym} | Puncak: {highest_since_entry} | Trail: {trail_stop:.2f}")
+                        return
 
-    # 2. Masuk Posisi Utama
-    if side is None and active_session and is_strong_trend and is_vol_spike:
-        qty = get_order_amount(price)
-        if qty > 0:
-            if (price > ema200) and is_bullish:
-                exchange.create_market_buy_order(SYMBOL, qty, params={"positionSide": "LONG"})
-                place_hard_stop_loss('long', qty, price)
-                print("BUKA LONG")
-            elif (price < ema200) and is_bearish:
-                exchange.create_market_sell_order(SYMBOL, qty, params={"positionSide": "SHORT"})
-                place_hard_stop_loss('short', qty, price)
-                print("BUKA SHORT")
+                elif active_side == 'short':
+                    lowest_since_entry = min(active_entry, recent_df['low'].min())
+                    trail_stop = lowest_since_entry + (atr * ATR_MULT)
+                    vol_exit = is_bullish and (vol >= avg_vol * ENTRY_VOL_MULT * EXIT_VOL_MULT)
+                    if vol_exit or (price > trail_stop):
+                        close_position_safely(sym, 'short', active_contracts)
+                        print(f"TUTUP SHORT {sym} | Lembah: {lowest_since_entry} | Trail: {trail_stop:.2f}")
+                        return
 
-    # 3. Smart DCA
-    elif side == 'long' and active_session and (rsi < 30) and is_bullish and is_vol_spike:
-        qty = get_order_amount(price)
-        if qty > 0:
-            exchange.create_market_buy_order(SYMBOL, qty, params={"positionSide": "LONG"})
-            place_hard_stop_loss('long', contracts + qty, entry_price)
-            print("SMART DCA LONG")
+                # 3. Smart DCA (Hanya untuk koin yang sedang aktif)
+                if active_side == 'long' and active_session and (rsi < 30) and is_bullish and is_vol_spike:
+                    qty = get_order_amount(sym, price)
+                    if qty > 0:
+                        exchange.create_market_buy_order(sym, qty, params={"positionSide": "LONG"})
+                        place_hard_stop_loss(sym, 'long', active_contracts + qty, active_entry)
+                        print(f"SMART DCA LONG {sym}")
+                        return
 
-    elif side == 'short' and active_session and (rsi > 70) and is_bearish and is_vol_spike:
-        qty = get_order_amount(price)
-        if qty > 0:
-            exchange.create_market_sell_order(SYMBOL, qty, params={"positionSide": "SHORT"})
-            place_hard_stop_loss('short', contracts + qty, entry_price)
-            print("SMART DCA SHORT")
+                elif active_side == 'short' and active_session and (rsi > 70) and is_bearish and is_vol_spike:
+                    qty = get_order_amount(sym, price)
+                    if qty > 0:
+                        exchange.create_market_sell_order(sym, qty, params={"positionSide": "SHORT"})
+                        place_hard_stop_loss(sym, 'short', active_contracts + qty, active_entry)
+                        print(f"SMART DCA SHORT {sym}")
+                        return
+
+            # 2. Masuk Posisi Utama (Hanya jika TIDAK ADA posisi aktif di BTC maupun Emas)
+            elif active_sym is None and active_session and is_strong_trend and is_vol_spike:
+                qty = get_order_amount(sym, price)
+                if qty > 0:
+                    if (price > ema200) and is_bullish:
+                        exchange.create_market_buy_order(sym, qty, params={"positionSide": "LONG"})
+                        place_hard_stop_loss(sym, 'long', qty, price)
+                        print(f"BUKA LONG {sym}")
+                        return
+                    elif (price < ema200) and is_bearish:
+                        exchange.create_market_sell_order(sym, qty, params={"positionSide": "SHORT"})
+                        place_hard_stop_loss(sym, 'short', qty, price)
+                        print(f"BUKA SHORT {sym}")
+                        return
+
+        except Exception as e:
+            print(f"Error pada {sym}:", e)
 
 if __name__ == "__main__":
     run_once()
