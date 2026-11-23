@@ -35,14 +35,29 @@ def in_active_session():
     now_hour = datetime.now(tz).hour
     return (now_hour >= 14) or (now_hour < 2)
 
+def fetch_ohlcv_with_retry(symbol, retries=3):
+    for attempt in range(retries):
+        try:
+            return exchange.fetch_ohlcv(symbol, timeframe=TIMEFRAME, limit=250)
+        except Exception as e:
+            if attempt < retries - 1:
+                time.sleep(3)
+            else:
+                raise e
+
 def get_valid_symbols():
-    markets = exchange.load_markets()
-    symbols = ["BTC/USDT:USDT"]
-    for gold_cand in ["XAUT/USDT:USDT", "PAXG/USDT:USDT", "GOLD/USDT:USDT"]:
-        if gold_cand in markets and markets[gold_cand].get('active', True):
-            symbols.append(gold_cand)
-            break
-    return symbols
+    for attempt in range(3):
+        try:
+            markets = exchange.load_markets()
+            symbols = ["BTC/USDT:USDT"]
+            for gold_cand in ["XAUT/USDT:USDT", "PAXG/USDT:USDT", "GOLD/USDT:USDT"]:
+                if gold_cand in markets and markets[gold_cand].get('active', True):
+                    symbols.append(gold_cand)
+                    break
+            return symbols
+        except Exception:
+            time.sleep(3)
+    return ["BTC/USDT:USDT", "XAUT/USDT:USDT"]
 
 def calculate_indicators(df):
     df['ema200'] = df['close'].ewm(span=EMA_LEN, adjust=False).mean()
@@ -126,7 +141,7 @@ def run_once():
 
     for sym in symbols:
         try:
-            ohlcv = exchange.fetch_ohlcv(sym, timeframe=TIMEFRAME, limit=250)
+            ohlcv = fetch_ohlcv_with_retry(sym, retries=3)
             df = pd.DataFrame(ohlcv, columns=['timestamp', 'open', 'high', 'low', 'close', 'volume'])
             df = calculate_indicators(df)
             
@@ -139,7 +154,6 @@ def run_once():
             atr = c['atr']
             rsi = c['rsi']
             
-            # Anatomi Candle: Pastikan badan candle solid >= 45% dari total ekor atas-bawah
             candle_range = c['high'] - c['low']
             candle_body = abs(c['close'] - c['open'])
             is_solid_candle = (candle_body / candle_range) >= 0.45 if candle_range > 0 else False
@@ -190,7 +204,7 @@ def run_once():
                         print(f"SMART DCA SHORT {sym}")
                         return
 
-            # 2. Masuk Posisi Utama (Dengan Anti-Pucuk RSI & Candle Solid >= 45%)
+            # 2. Masuk Posisi Utama
             elif active_sym is None and active_session and is_strong_trend and is_vol_spike and is_solid_candle:
                 qty = get_order_amount(sym, price)
                 if qty > 0:
@@ -208,7 +222,7 @@ def run_once():
         except Exception as e:
             print(f"Error pada {sym}:", e)
         
-        time.sleep(2)
+        time.sleep(3)
 
 if __name__ == "__main__":
     run_once()
