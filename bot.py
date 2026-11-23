@@ -1,4 +1,5 @@
 import os
+import time
 from datetime import datetime
 import pytz
 import ccxt
@@ -7,9 +8,6 @@ import numpy as np
 
 API_KEY = os.environ.get("BINGX_API_KEY")
 SECRET_KEY = os.environ.get("BINGX_SECRET_KEY")
-
-# --- DAFTAR KOIN YANG DIPANTAU (MODE BERGANTIAN / MAX 1 POSISI AKTIF) ---
-SYMBOLS = ["BTC/USDT:USDT", "XAUT/USDT:USDT"]
 
 TIMEFRAME = "15m"
 LEVERAGE = 2
@@ -37,6 +35,16 @@ def in_active_session():
     now_hour = datetime.now(tz).hour
     return (now_hour >= 14) or (now_hour < 2)
 
+def get_valid_symbols():
+    markets = exchange.load_markets()
+    symbols = ["BTC/USDT:USDT"]
+    # Cari simbol emas yang aktif di Perpetual Futures BingX
+    for gold_cand in ["XAUT/USDT:USDT", "PAXG/USDT:USDT", "GOLD/USDT:USDT"]:
+        if gold_cand in markets and markets[gold_cand].get('active', True):
+            symbols.append(gold_cand)
+            break
+    return symbols
+
 def calculate_indicators(df):
     df['ema200'] = df['close'].ewm(span=EMA_LEN, adjust=False).mean()
     df['avg_vol'] = df['volume'].rolling(window=VOL_LEN).mean()
@@ -63,8 +71,8 @@ def calculate_indicators(df):
     df['adx'] = dx.rolling(window=14).mean()
     return df
 
-def get_active_position_any():
-    positions = exchange.fetch_positions(SYMBOLS)
+def get_active_position_any(symbols):
+    positions = exchange.fetch_positions(symbols)
     for pos in positions:
         contracts = float(pos.get('contracts', 0))
         if contracts > 0:
@@ -82,6 +90,7 @@ def get_order_amount(symbol, price):
 def place_hard_stop_loss(symbol, side, qty, entry_price):
     try:
         exchange.cancel_all_orders(symbol)
+        time.sleep(1)
         if side == 'long':
             sl_price = float(exchange.price_to_precision(symbol, entry_price * (1 - HARD_SL_PERSEN)))
             exchange.create_order(symbol, 'STOP_MARKET', 'sell', qty, None, {'stopPrice': sl_price, 'positionSide': 'LONG'})
@@ -94,6 +103,7 @@ def place_hard_stop_loss(symbol, side, qty, entry_price):
 def close_position_safely(symbol, side, contracts):
     try:
         exchange.cancel_all_orders(symbol)
+        time.sleep(1)
         if side == 'long':
             exchange.create_market_sell_order(symbol, contracts, params={"positionSide": "LONG"})
         elif side == 'short':
@@ -102,18 +112,20 @@ def close_position_safely(symbol, side, contracts):
         print(f"Error tutup posisi {symbol}:", e)
 
 def run_once():
-    exchange.load_markets()
-    for sym in SYMBOLS:
+    symbols = get_valid_symbols()
+    for sym in symbols:
         try:
             exchange.set_leverage(LEVERAGE, sym, params={"side": "LONG"})
             exchange.set_leverage(LEVERAGE, sym, params={"side": "SHORT"})
+            time.sleep(1)
         except Exception:
             pass
 
-    active_sym, active_side, active_contracts, active_entry = get_active_position_any()
+    active_sym, active_side, active_contracts, active_entry = get_active_position_any(symbols)
     active_session = in_active_session()
+    time.sleep(1)
 
-    for sym in SYMBOLS:
+    for sym in symbols:
         try:
             ohlcv = exchange.fetch_ohlcv(sym, timeframe=TIMEFRAME, limit=250)
             df = pd.DataFrame(ohlcv, columns=['timestamp', 'open', 'high', 'low', 'close', 'volume'])
@@ -136,7 +148,7 @@ def run_once():
             status_pos = active_side if active_sym == sym else "None"
             print(f"[{datetime.now()}] {sym} | Harga: {price} | Vol: {vol:.1f} vs Avg: {avg_vol:.1f} | Posisi: {status_pos}")
 
-            # 1. Keluar Posisi (Jika koin ini sedang memegang posisi)
+            # 1. Keluar Posisi
             if active_sym == sym:
                 recent_df = df.iloc[-40:]
                 if active_side == 'long':
@@ -157,7 +169,7 @@ def run_once():
                         print(f"TUTUP SHORT {sym} | Lembah: {lowest_since_entry} | Trail: {trail_stop:.2f}")
                         return
 
-                # 3. Smart DCA (Hanya untuk koin yang sedang aktif)
+                # 3. Smart DCA
                 if active_side == 'long' and active_session and (rsi < 30) and is_bullish and is_vol_spike:
                     qty = get_order_amount(sym, price)
                     if qty > 0:
@@ -174,7 +186,7 @@ def run_once():
                         print(f"SMART DCA SHORT {sym}")
                         return
 
-            # 2. Masuk Posisi Utama (Hanya jika TIDAK ADA posisi aktif di BTC maupun Emas)
+            # 2. Masuk Posisi Utama
             elif active_sym is None and active_session and is_strong_trend and is_vol_spike:
                 qty = get_order_amount(sym, price)
                 if qty > 0:
@@ -191,6 +203,8 @@ def run_once():
 
         except Exception as e:
             print(f"Error pada {sym}:", e)
+        
+        time.sleep(2)  # Jeda aman 2 detik antar koin agar tidak kena limit BingX
 
 if __name__ == "__main__":
     run_once()
