@@ -15,11 +15,10 @@ MODAL_PERSEN = 0.50
 EMA_LEN = 200
 VOL_LEN = 20
 ENTRY_VOL_MULT = 1.0
-EXIT_VOL_MULT = 2.0
 ADX_THRESHOLD = 25
 ATR_MULT = 2.5
 TIGHT_ATR_MULT = 1.2
-PROFIT_LOCK_PCT = 0.004    # Kunci profit ketat mulai +0,4% (4x di atas total fee BingX)
+PROFIT_LOCK_PCT = 0.004
 HARD_SL_PERSEN = 0.025
 USE_SESSION = True
 
@@ -91,8 +90,20 @@ def get_pos(syms):
     for p in exchange.fetch_positions(syms):
         c = float(p.get('contracts', 0))
         if c > 0:
-            return p['symbol'], p['side'], c, float(p.get('entryPrice', 0))
-    return None, None, 0, 0
+            ts = p.get('timestamp') or p.get('updateTime') or 0
+            return p['symbol'], p['side'], c, float(p.get('entryPrice', 0)), int(ts)
+    return None, None, 0, 0, 0
+
+def get_entry_ts(sym, fallback_ts):
+    if fallback_ts > 0:
+        return fallback_ts
+    try:
+        trades = exchange.fetch_my_trades(sym, limit=5)
+        if trades:
+            return int(trades[-1]['timestamp'])
+    except Exception:
+        pass
+    return int((time.time() - 900) * 1000)
 
 def get_qty(sym, price):
     free = float(exchange.fetch_balance()['USDT']['free'])
@@ -132,7 +143,7 @@ def run_once():
         except Exception:
             pass
 
-    act_sym, act_side, act_qty, act_entry = get_pos(syms)
+    act_sym, act_side, act_qty, act_entry, act_ts = get_pos(syms)
     active_sess = in_active_session()
     time.sleep(1)
 
@@ -152,20 +163,24 @@ def run_once():
             print(f"[{datetime.now()}] {s} | Hrg: {price} | 1H: {trend_1h} | Vol: {vol:.1f}/{avg_vol:.1f} | RSI: {rsi:.1f} | Pos: {st}")
 
             if act_sym == s:
-                rdf = df.iloc[-40:]
+                entry_time = get_entry_ts(s, act_ts)
+                since_entry = df[df['timestamp'] >= (entry_time - 900000)]
+                if since_entry.empty:
+                    since_entry = df.iloc[-2:]
+
                 if act_side == 'long':
-                    hi = max(act_entry, rdf['high'].max())
+                    hi = max(act_entry, since_entry['high'].max())
                     m = TIGHT_ATR_MULT if ((hi - act_entry) / act_entry) >= PROFIT_LOCK_PCT else ATR_MULT
                     tr = hi - (atr * m)
-                    if (bear and vol >= avg_vol * EXIT_VOL_MULT) or price < tr:
+                    if price < tr:
                         close_pos(s, 'long', act_qty)
                         print(f"TUTUP LONG {s} | Puncak: {hi} | Trail({m}x): {tr:.2f}")
                         return
                 elif act_side == 'short':
-                    lo = min(act_entry, rdf['low'].min())
+                    lo = min(act_entry, since_entry['low'].min())
                     m = TIGHT_ATR_MULT if ((act_entry - lo) / act_entry) >= PROFIT_LOCK_PCT else ATR_MULT
                     tr = lo + (atr * m)
-                    if (bull and vol >= avg_vol * EXIT_VOL_MULT) or price > tr:
+                    if price > tr:
                         close_pos(s, 'short', act_qty)
                         print(f"TUTUP SHORT {s} | Lembah: {lo} | Trail({m}x): {tr:.2f}")
                         return
