@@ -12,15 +12,16 @@ SECRET_KEY = os.environ.get("BINGX_SECRET_KEY")
 TIMEFRAME = "15m"
 LEVERAGE = 2
 MODAL_PERSEN = 0.50
+ASIA_MODAL_PERSEN = 0.25   # Modal separuh (25%) untuk keamanan sesi Asia
 EMA_LEN = 200
 VOL_LEN = 20
 ENTRY_VOL_MULT = 1.0
 ADX_THRESHOLD = 25
 ATR_MULT = 2.5
 TIGHT_ATR_MULT = 1.2
+ASIA_ATR_MULT = 0.8        # Kunci profit ketat (0.8x ATR) di sesi Asia
 PROFIT_LOCK_PCT = 0.004
 HARD_SL_PERSEN = 0.025
-USE_SESSION = True
 
 exchange = ccxt.bingx({
     'apiKey': API_KEY,
@@ -29,9 +30,7 @@ exchange = ccxt.bingx({
     'options': {'defaultType': 'swap'}
 })
 
-def in_active_session():
-    if not USE_SESSION:
-        return True
+def is_eu_us_session():
     now_hour = datetime.now(pytz.timezone('Asia/Jakarta')).hour
     return (now_hour >= 14) or (now_hour < 2)
 
@@ -105,9 +104,9 @@ def get_entry_ts(sym, fallback_ts):
         pass
     return int((time.time() - 900) * 1000)
 
-def get_qty(sym, price):
+def get_qty(sym, price, pct):
     free = float(exchange.fetch_balance()['USDT']['free'])
-    usdt = free * MODAL_PERSEN * LEVERAGE
+    usdt = free * pct * LEVERAGE
     return 0 if usdt < 11 else float(exchange.amount_to_precision(sym, usdt / price))
 
 def set_sl(sym, side, qty, entry):
@@ -144,7 +143,8 @@ def run_once():
             pass
 
     act_sym, act_side, act_qty, act_entry, act_ts = get_pos(syms)
-    active_sess = in_active_session()
+    eu_us = is_eu_us_session()
+    sess_name = "EU/US" if eu_us else "ASIA"
     time.sleep(1)
 
     for s in syms:
@@ -154,13 +154,14 @@ def run_once():
             trend_1h = get_1h_trend(s)
             df = calc_ind(pd.DataFrame(ohlcv, columns=['timestamp', 'open', 'high', 'low', 'close', 'volume']))
             c = df.iloc[-2]
+            prev = df.iloc[-3]
             price, vol, avg_vol = c['close'], c['volume'], c['avg_vol']
             ema200, adx, atr, rsi = c['ema200'], c['adx'], c['atr'], c['rsi']
             bull, bear = c['close'] > c['open'], c['close'] < c['open']
             vol_ok = vol >= (avg_vol * ENTRY_VOL_MULT)
             trend = adx > ADX_THRESHOLD
             st = act_side if act_sym == s else "None"
-            print(f"[{datetime.now()}] {s} | Hrg: {price} | 1H: {trend_1h} | Vol: {vol:.1f}/{avg_vol:.1f} | RSI: {rsi:.1f} | Pos: {st}")
+            print(f"[{datetime.now()}] [{sess_name}] {s} | Hrg: {price} | 1H: {trend_1h} | RSI: {rsi:.1f} | Pos: {st}")
 
             if act_sym == s:
                 entry_time = get_entry_ts(s, act_ts)
@@ -168,9 +169,10 @@ def run_once():
                 if since_entry.empty:
                     since_entry = df.iloc[-2:]
 
+                base_mult = ATR_MULT if eu_us else ASIA_ATR_MULT
                 if act_side == 'long':
                     hi = max(act_entry, since_entry['high'].max())
-                    m = TIGHT_ATR_MULT if ((hi - act_entry) / act_entry) >= PROFIT_LOCK_PCT else ATR_MULT
+                    m = TIGHT_ATR_MULT if (eu_us and ((hi - act_entry) / act_entry) >= PROFIT_LOCK_PCT) else base_mult
                     tr = hi - (atr * m)
                     if price < tr:
                         close_pos(s, 'long', act_qty)
@@ -178,41 +180,58 @@ def run_once():
                         return
                 elif act_side == 'short':
                     lo = min(act_entry, since_entry['low'].min())
-                    m = TIGHT_ATR_MULT if ((act_entry - lo) / act_entry) >= PROFIT_LOCK_PCT else ATR_MULT
+                    m = TIGHT_ATR_MULT if (eu_us and ((act_entry - lo) / act_entry) >= PROFIT_LOCK_PCT) else base_mult
                     tr = lo + (atr * m)
                     if price > tr:
                         close_pos(s, 'short', act_qty)
                         print(f"TUTUP SHORT {s} | Lembah: {lo} | Trail({m}x): {tr:.2f}")
                         return
 
-                if act_side == 'long' and active_sess and rsi < 30 and bull and vol_ok:
-                    q = get_qty(s, price)
+                if act_side == 'long' and eu_us and rsi < 30 and bull and vol_ok:
+                    q = get_qty(s, price, MODAL_PERSEN)
                     if q > 0:
                         exchange.create_market_buy_order(s, q, params={"positionSide": "LONG"})
                         set_sl(s, 'long', act_qty + q, act_entry)
                         print(f"SMART DCA LONG {s}")
                         return
-                elif act_side == 'short' and active_sess and rsi > 70 and bear and vol_ok:
-                    q = get_qty(s, price)
+                elif act_side == 'short' and eu_us and rsi > 70 and bear and vol_ok:
+                    q = get_qty(s, price, MODAL_PERSEN)
                     if q > 0:
                         exchange.create_market_sell_order(s, q, params={"positionSide": "SHORT"})
                         set_sl(s, 'short', act_qty + q, act_entry)
                         print(f"SMART DCA SHORT {s}")
                         return
 
-            elif act_sym is None and active_sess and trend and vol_ok:
-                q = get_qty(s, price)
-                if q > 0:
-                    if trend_1h == "up" and price > ema200 and bull and rsi < 75:
-                        exchange.create_market_buy_order(s, q, params={"positionSide": "LONG"})
-                        set_sl(s, 'long', q, price)
-                        print(f"BUKA LONG {s} (Tren 1H UP)")
-                        return
-                    elif trend_1h == "down" and price < ema200 and bear and rsi > 25:
-                        exchange.create_market_sell_order(s, q, params={"positionSide": "SHORT"})
-                        set_sl(s, 'short', q, price)
-                        print(f"BUKA SHORT {s} (Tren 1H DOWN)")
-                        return
+            elif act_sym is None:
+                # MODE 1: Sesi Eropa & Amerika (14.00 - 02.00 WIB) -> Ikut Tren 1H + 15m
+                if eu_us and trend and vol_ok:
+                    q = get_qty(s, price, MODAL_PERSEN)
+                    if q > 0:
+                        if trend_1h == "up" and price > ema200 and bull and rsi < 75:
+                            exchange.create_market_buy_order(s, q, params={"positionSide": "LONG"})
+                            set_sl(s, 'long', q, price)
+                            print(f"BUKA LONG {s} (EU/US Trend)")
+                            return
+                        elif trend_1h == "down" and price < ema200 and bear and rsi > 25:
+                            exchange.create_market_sell_order(s, q, params={"positionSide": "SHORT"})
+                            set_sl(s, 'short', q, price)
+                            print(f"BUKA SHORT {s} (EU/US Trend)")
+                            return
+
+                # MODE 2: Sesi Asia (02.00 - 14.00 WIB) -> Pantulan Area Jenuh (Mean-Reversion)
+                elif not eu_us and vol_ok:
+                    q = get_qty(s, price, ASIA_MODAL_PERSEN)
+                    if q > 0:
+                        if prev['rsi'] < 28 and bull:
+                            exchange.create_market_buy_order(s, q, params={"positionSide": "LONG"})
+                            set_sl(s, 'long', q, price)
+                            print(f"BUKA LONG {s} (ASIA Pantulan Jenuh Jual)")
+                            return
+                        elif prev['rsi'] > 72 and bear:
+                            exchange.create_market_sell_order(s, q, params={"positionSide": "SHORT"})
+                            set_sl(s, 'short', q, price)
+                            print(f"BUKA SHORT {s} (ASIA Pantulan Jenuh Beli)")
+                            return
         except Exception as e:
             print(f"Err {s}:", e)
         time.sleep(3)
