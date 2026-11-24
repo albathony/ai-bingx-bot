@@ -19,7 +19,7 @@ EXIT_VOL_MULT = 2.0
 ADX_THRESHOLD = 25
 ATR_MULT = 2.5
 TIGHT_ATR_MULT = 1.2
-PROFIT_LOCK_PCT = 0.008
+PROFIT_LOCK_PCT = 0.004    # Kunci profit ketat mulai +0,4% (4x di atas total fee BingX)
 HARD_SL_PERSEN = 0.025
 USE_SESSION = True
 
