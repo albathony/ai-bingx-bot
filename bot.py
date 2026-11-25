@@ -5,7 +5,7 @@ import numpy as np
 
 ex = ccxt.bingx({'apiKey': os.environ.get("BINGX_API_KEY"), 'secret': os.environ.get("BINGX_SECRET_KEY"), 'enableRateLimit': True, 'options': {'defaultType': 'swap'}})
 TF, LEV, MOD, HMOD = "15m", 2, 0.50, 0.25
-ADX_MIN, ATR_M, T_ATR, SHARP_ATR, F_ATR, LOCK, HSL = 25, 2.5, 1.2, 0.4, 0.8, 0.004, 0.025
+ADX_MIN, T_ATR, SHARP_ATR, LOCK, HSL = 25, 1.2, 0.4, 0.004, 0.025
 
 def is_eu():
     h = datetime.now(pytz.timezone('Asia/Jakarta')).hour
@@ -56,33 +56,39 @@ def entry_ts(s, fb):
     except Exception: pass
     return int((time.time() - 900) * 1000)
 
-def get_qty(s, pr, pct):
-    u = float(ex.fetch_balance()['USDT']['free']) * pct * LEV
+def calc_qty(s, pr, pct, free_u):
+    u = free_u * pct * LEV
     return 0 if u < 11 else float(ex.amount_to_precision(s, u / pr))
 
 def set_sl(s, side, qty, sp):
     for i in range(3):
         try:
             ex.cancel_all_orders(s); time.sleep(1)
-            ex.create_order(s, 'STOP_MARKET', 'sell' if side == 'long' else 'buy', qty, None, {'stopPrice': float(ex.price_to_precision(s, sp)), 'positionSide': side.upper()})
+            ex.create_order(s, 'STOP_MARKET', 'sell' if side == 'long' else 'buy', qty, None, {'stopPrice': float(ex.price_to_precision(s, sp)), 'positionSide': side.upper(), 'reduceOnly': True})
             return
         except Exception as e:
             if i < 2: time.sleep(2)
             else: print(f"SL {s}:", e)
 
 def close_p(s, side, qty):
-    try:
-        ex.cancel_all_orders(s); time.sleep(1)
-        if side == 'long': ex.create_market_sell_order(s, qty, params={"positionSide": "LONG"})
-        else: ex.create_market_buy_order(s, qty, params={"positionSide": "SHORT"})
-    except Exception as e: print(f"Close {s}:", e)
+    for i in range(3):
+        try:
+            ex.cancel_all_orders(s); time.sleep(1)
+            if side == 'long': ex.create_market_sell_order(s, qty, params={"positionSide": "LONG", "reduceOnly": True})
+            else: ex.create_market_buy_order(s, qty, params={"positionSide": "SHORT", "reduceOnly": True})
+            return
+        except Exception as e:
+            if i < 2: time.sleep(2)
+            else: print(f"Close {s}:", e)
 
 def run_once():
     syms = get_syms()
     for s in syms:
         try: ex.set_leverage(LEV, s, params={"side": "LONG"}); ex.set_leverage(LEV, s, params={"side": "SHORT"}); time.sleep(1)
         except Exception: pass
-    asym, aside, aqty, aent, ats = get_pos(syms); eu = is_eu(); time.sleep(1)
+    asym, aside, aqty, aent, ats = get_pos(syms)
+    free_u = float(ex.fetch_balance()['USDT']['free'])
+    eu = is_eu(); time.sleep(1)
     for s in syms:
         try:
             df1h = pd.DataFrame(ohlcv_r(s, "1h", 80), columns=['ts','o','h','l','c','v']); time.sleep(1)
@@ -99,37 +105,43 @@ def run_once():
             if asym == s:
                 se = df[df['ts'] >= (entry_ts(s, ats) - 900000)]
                 if se.empty: se = df.iloc[-2:]
-                bm = ATR_M if eu else F_ATR
                 if aside == 'long':
                     hi = max(aent, se['high'].max()); lk = ((hi - aent) / aent) >= LOCK
-                    mult = (SHARP_ATR if (bull and sharp) else T_ATR) if lk else bm
-                    tr = max(hi - (atr * mult), aent * 1.0025) if lk else hi - (atr * bm)
-                    if pr < tr or ((not eu) and bear and pr >= aent * 1.003): close_p(s, 'long', aqty); print(f"TUTUP LONG {s}"); return
-                    if lk and tr < pr * 0.999: set_sl(s, 'long', aqty, tr)
+                    if lk:
+                        tr = max(hi - (atr * (SHARP_ATR if (bull and sharp) else T_ATR)), aent * 1.0025)
+                        if pr < tr: close_p(s, 'long', aqty); print(f"PROFIT LONG {s}"); return
+                        if tr < pr * 0.999: set_sl(s, 'long', aqty, tr)
+                    elif (not eu) and bear and pr >= aent * 1.003: close_p(s, 'long', aqty); print(f"PROFIT ASIA LONG {s}"); return
+                    if eu and rsi < 30 and bull and vok and (aqty * pr) < (free_u * LEV * 0.8):
+                        q = calc_qty(s, pr, MOD, free_u)
+                        if q > 0:
+                            ex.create_market_buy_order(s, q, params={"positionSide": "LONG"}); time.sleep(2)
+                            _, _, nqty, nent, _ = get_pos([s])
+                            set_sl(s, 'long', nqty or (aqty + q), (nent or aent) * (1 - HSL)); print(f"DCA LONG {s}"); return
                 elif aside == 'short':
                     lo = min(aent, se['low'].min()); lk = ((aent - lo) / aent) >= LOCK
-                    mult = (SHARP_ATR if (bear and sharp) else T_ATR) if lk else bm
-                    tr = min(lo + (atr * mult), aent * 0.9975) if lk else lo + (atr * bm)
-                    if pr > tr or ((not eu) and bull and pr <= aent * 0.997): close_p(s, 'short', aqty); print(f"TUTUP SHORT {s}"); return
-                    if lk and tr > pr * 1.001: set_sl(s, 'short', aqty, tr)
-                free_u = float(ex.fetch_balance()['USDT']['free'])
-                if aside == 'long' and eu and rsi < 30 and bull and vok and (aqty * pr) < (free_u * LEV * 0.8):
-                    q = get_qty(s, pr, MOD)
-                    if q > 0: ex.create_market_buy_order(s, q, params={"positionSide": "LONG"}); set_sl(s, 'long', aqty + q, aent * (1 - HSL)); print(f"DCA LONG {s}"); return
-                elif aside == 'short' and eu and rsi > 70 and bear and vok and (aqty * pr) < (free_u * LEV * 0.8):
-                    q = get_qty(s, pr, MOD)
-                    if q > 0: ex.create_market_sell_order(s, q, params={"positionSide": "SHORT"}); set_sl(s, 'short', aqty + q, aent * (1 + HSL)); print(f"DCA SHORT {s}"); return
+                    if lk:
+                        tr = min(lo + (atr * (SHARP_ATR if (bear and sharp) else T_ATR)), aent * 0.9975)
+                        if pr > tr: close_p(s, 'short', aqty); print(f"PROFIT SHORT {s}"); return
+                        if tr > pr * 1.001: set_sl(s, 'short', aqty, tr)
+                    elif (not eu) and bull and pr <= aent * 0.997: close_p(s, 'short', aqty); print(f"PROFIT ASIA SHORT {s}"); return
+                    if eu and rsi > 70 and bear and vok and (aqty * pr) < (free_u * LEV * 0.8):
+                        q = calc_qty(s, pr, MOD, free_u)
+                        if q > 0:
+                            ex.create_market_sell_order(s, q, params={"positionSide": "SHORT"}); time.sleep(2)
+                            _, _, nqty, nent, _ = get_pos([s])
+                            set_sl(s, 'short', nqty or (aqty + q), (nent or aent) * (1 + HSL)); print(f"DCA SHORT {s}"); return
             elif asym is None:
                 if eu and c['adx'] > ADX_MIN and vok:
-                    q = get_qty(s, pr, MOD)
+                    q = calc_qty(s, pr, MOD, free_u)
                     if q > 0 and t1h == "up" and pr > c['ema'] and bull and rsi < 75: ex.create_market_buy_order(s, q, params={"positionSide": "LONG"}); set_sl(s, 'long', q, pr * (1 - HSL)); print(f"BUKA LONG {s}"); return
                     if q > 0 and t1h == "down" and pr < c['ema'] and bear and rsi > 25: ex.create_market_sell_order(s, q, params={"positionSide": "SHORT"}); set_sl(s, 'short', q, pr * (1 + HSL)); print(f"BUKA SHORT {s}"); return
                 if eu and gboom:
-                    q = get_qty(s, pr, HMOD)
+                    q = calc_qty(s, pr, HMOD, free_u)
                     if q > 0 and bull and rsi < 75: ex.create_market_buy_order(s, q, params={"positionSide": "LONG"}); set_sl(s, 'long', q, pr * (1 - HSL)); print(f"LONG VOL {s}"); return
                     if q > 0 and bear and rsi > 25: ex.create_market_sell_order(s, q, params={"positionSide": "SHORT"}); set_sl(s, 'short', q, pr * (1 + HSL)); print(f"SHORT VOL {s}"); return
                 elif not eu and vok:
-                    q = get_qty(s, pr, HMOD)
+                    q = calc_qty(s, pr, HMOD, free_u)
                     if q > 0 and pv['rsi'] < 28 and bull: ex.create_market_buy_order(s, q, params={"positionSide": "LONG"}); set_sl(s, 'long', q, pr * (1 - HSL)); print(f"LONG ASIA {s}"); return
                     if q > 0 and pv['rsi'] > 72 and bear: ex.create_market_sell_order(s, q, params={"positionSide": "SHORT"}); set_sl(s, 'short', q, pr * (1 + HSL)); print(f"SHORT ASIA {s}"); return
         except Exception as e: print(f"Err {s}:", e)
