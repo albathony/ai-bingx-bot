@@ -5,7 +5,7 @@ import numpy as np
 
 ex = ccxt.bingx({'apiKey': os.environ.get("BINGX_API_KEY"), 'secret': os.environ.get("BINGX_SECRET_KEY"), 'enableRateLimit': True, 'options': {'defaultType': 'swap'}})
 TF, LEV, MOD, HMOD = "15m", 2, 0.50, 0.25
-ADX_MIN, ATR_M, T_ATR, F_ATR, LOCK, HSL = 25, 2.5, 1.2, 0.8, 0.004, 0.025
+ADX_MIN, ATR_M, T_ATR, SHARP_ATR, F_ATR, LOCK, HSL = 25, 2.5, 1.2, 0.4, 0.8, 0.004, 0.025
 
 def is_eu():
     h = datetime.now(pytz.timezone('Asia/Jakarta')).hour
@@ -91,8 +91,10 @@ def run_once():
             c, pv = df.iloc[-2], df.iloc[-3]
             pr, vol, av, atr, rsi = c['close'], c['volume'], c['avol'], c['atr'], c['rsi']
             body, rng = abs(c['close'] - c['open']), c['high'] - c['low']
+            solid = (body / rng) >= 0.55 if rng > 0 else False
             bull, bear, vok = c['close'] > c['open'], c['close'] < c['open'], vol >= av
-            gboom = any(k in s for k in ["XAUT","PAXG","GOLD"]) and vol >= av * 2.5 and body >= atr * 1.5 and (body/rng >= 0.55 if rng > 0 else False)
+            sharp = (body >= atr * 1.8) and solid
+            gboom = any(k in s for k in ["XAUT","PAXG","GOLD"]) and vol >= av * 2.5 and body >= atr * 1.5 and solid
             print(f"[{datetime.now()}] [{'EU/US' if eu else 'ASIA'}] {s} | Hrg:{pr} | 1H:{t1h} | RSI:{rsi:.1f} | Pos:{aside if asym==s else 'None'}")
             if asym == s:
                 se = df[df['ts'] >= (entry_ts(s, ats) - 900000)]
@@ -100,12 +102,14 @@ def run_once():
                 bm = ATR_M if eu else F_ATR
                 if aside == 'long':
                     hi = max(aent, se['high'].max()); lk = ((hi - aent) / aent) >= LOCK
-                    tr = max(hi - (atr * (T_ATR if lk else bm)), aent * 1.0025) if lk else hi - (atr * bm)
+                    mult = (SHARP_ATR if (bull and sharp) else T_ATR) if lk else bm
+                    tr = max(hi - (atr * mult), aent * 1.0025) if lk else hi - (atr * bm)
                     if pr < tr or ((not eu) and bear and pr >= aent * 1.003): close_p(s, 'long', aqty); print(f"TUTUP LONG {s}"); return
                     if lk and tr < pr * 0.999: set_sl(s, 'long', aqty, tr)
                 elif aside == 'short':
                     lo = min(aent, se['low'].min()); lk = ((aent - lo) / aent) >= LOCK
-                    tr = min(lo + (atr * (T_ATR if lk else bm)), aent * 0.9975) if lk else lo + (atr * bm)
+                    mult = (SHARP_ATR if (bear and sharp) else T_ATR) if lk else bm
+                    tr = min(lo + (atr * mult), aent * 0.9975) if lk else lo + (atr * bm)
                     if pr > tr or ((not eu) and bull and pr <= aent * 0.997): close_p(s, 'short', aqty); print(f"TUTUP SHORT {s}"); return
                     if lk and tr > pr * 1.001: set_sl(s, 'short', aqty, tr)
                 free_u = float(ex.fetch_balance()['USDT']['free'])
