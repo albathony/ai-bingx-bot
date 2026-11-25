@@ -99,21 +99,20 @@ def run_once():
                 if se.empty: se = df.iloc[-2:]
                 bm = ATR_M if eu else F_ATR
                 if aside == 'long':
-                    hi = max(aent, se['high'].max()); lk = eu and ((hi - aent) / aent) >= LOCK
+                    hi = max(aent, se['high'].max()); lk = ((hi - aent) / aent) >= LOCK
                     tr = max(hi - (atr * (T_ATR if lk else bm)), aent * 1.0025) if lk else hi - (atr * bm)
-                    lv = max(aent * (1 - HSL), tr)
                     if pr < tr or ((not eu) and bear and pr >= aent * 1.003): close_p(s, 'long', aqty); print(f"TUTUP LONG {s}"); return
-                    if lv < pr * 0.999: set_sl(s, 'long', aqty, lv)
+                    if lk and tr < pr * 0.999: set_sl(s, 'long', aqty, tr)
                 elif aside == 'short':
-                    lo = min(aent, se['low'].min()); lk = eu and ((aent - lo) / aent) >= LOCK
+                    lo = min(aent, se['low'].min()); lk = ((aent - lo) / aent) >= LOCK
                     tr = min(lo + (atr * (T_ATR if lk else bm)), aent * 0.9975) if lk else lo + (atr * bm)
-                    lv = min(aent * (1 + HSL), tr)
                     if pr > tr or ((not eu) and bull and pr <= aent * 0.997): close_p(s, 'short', aqty); print(f"TUTUP SHORT {s}"); return
-                    if lv > pr * 1.001: set_sl(s, 'short', aqty, lv)
-                if aside == 'long' and eu and rsi < 30 and bull and vok:
+                    if lk and tr > pr * 1.001: set_sl(s, 'short', aqty, tr)
+                free_u = float(ex.fetch_balance()['USDT']['free'])
+                if aside == 'long' and eu and rsi < 30 and bull and vok and (aqty * pr) < (free_u * LEV * 0.8):
                     q = get_qty(s, pr, MOD)
                     if q > 0: ex.create_market_buy_order(s, q, params={"positionSide": "LONG"}); set_sl(s, 'long', aqty + q, aent * (1 - HSL)); print(f"DCA LONG {s}"); return
-                elif aside == 'short' and eu and rsi > 70 and bear and vok:
+                elif aside == 'short' and eu and rsi > 70 and bear and vok and (aqty * pr) < (free_u * LEV * 0.8):
                     q = get_qty(s, pr, MOD)
                     if q > 0: ex.create_market_sell_order(s, q, params={"positionSide": "SHORT"}); set_sl(s, 'short', aqty + q, aent * (1 + HSL)); print(f"DCA SHORT {s}"); return
             elif asym is None:
