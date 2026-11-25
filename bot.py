@@ -135,18 +135,19 @@ def run_once():
                 bm = ATR_MULT if eu_us else FAST_ATR
                 if act_side == 'long':
                     hi = max(act_entry, se['high'].max())
-                    lk = ((hi - act_entry) / act_entry) >= PROFIT_LOCK_PCT
-                    mult = (0.5 if not eu_us else TIGHT_ATR) if lk else bm
-                    tr = max(hi - (atr * mult), act_entry * 1.0015) if lk else hi - (atr * bm)
-                    if price < tr or (not eu_us and lk and bear):
-                        close_pos(s, 'long', act_qty); print(f"TUTUP LONG {s} | Trail: {tr:.2f}"); return
+                    lk = eu_us and ((hi - act_entry) / act_entry) >= PROFIT_LOCK_PCT
+                    tr = max(hi - (atr * (TIGHT_ATR if lk else bm)), act_entry * 1.0015) if lk else hi - (atr * bm)
+                    # Sesi Asia: biarkan naik selama candle hijau, tutup cepat saat muncul candle merah & sudah profit bersih (> +0.2%)
+                    asia_rev = (not eu_us) and bear and (price >= act_entry * 1.002)
+                    if price < tr or asia_rev:
+                        close_pos(s, 'long', act_qty); print(f"TUTUP LONG {s} | Hrg: {price} | Trail: {tr:.2f}"); return
                 elif act_side == 'short':
                     lo = min(act_entry, se['low'].min())
-                    lk = ((act_entry - lo) / act_entry) >= PROFIT_LOCK_PCT
-                    mult = (0.5 if not eu_us else TIGHT_ATR) if lk else bm
-                    tr = min(lo + (atr * mult), act_entry * 0.9985) if lk else lo + (atr * bm)
-                    if price > tr or (not eu_us and lk and bull):
-                        close_pos(s, 'short', act_qty); print(f"TUTUP SHORT {s} | Trail: {tr:.2f}"); return
+                    lk = eu_us and ((act_entry - lo) / act_entry) >= PROFIT_LOCK_PCT
+                    tr = min(lo + (atr * (TIGHT_ATR if lk else bm)), act_entry * 0.9985) if lk else lo + (atr * bm)
+                    asia_rev = (not eu_us) and bull and (price <= act_entry * 0.998)
+                    if price > tr or asia_rev:
+                        close_pos(s, 'short', act_qty); print(f"TUTUP SHORT {s} | Hrg: {price} | Trail: {tr:.2f}"); return
 
                 if act_side == 'long' and eu_us and rsi < 30 and bull and vol_ok:
                     q = get_qty(s, price, MODAL_PERSEN)
