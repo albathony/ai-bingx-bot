@@ -94,11 +94,12 @@ def run_once():
             df1h = pd.DataFrame(ohlcv_r(s, "1h", 80), columns=['ts','o','h','l','c','v']); time.sleep(1)
             t1h = "up" if df1h['c'].iloc[-2] > df1h['c'].ewm(span=50, adjust=False).mean().iloc[-2] else "down"
             df = ind(pd.DataFrame(ohlcv_r(s), columns=['ts','open','high','low','close','volume']))
-            c, pv = df.iloc[-2], df.iloc[-3]
+            c, pv, pv2 = df.iloc[-2], df.iloc[-3], df.iloc[-4]
             pr, vol, av, atr, rsi = c['close'], c['volume'], c['avol'], c['atr'], c['rsi']
             body, rng = abs(c['close'] - c['open']), c['high'] - c['low']
             solid = (body / rng) >= 0.55 if rng > 0 else False
             bull, bear, vok = c['close'] > c['open'], c['close'] < c['open'], vol >= av
+            pv_bull, pv_bear = pv['close'] > pv['open'], pv['close'] < pv['open']
             sharp = (body >= atr * 1.8) and solid
             gboom = any(k in s for k in ["XAUT","PAXG","GOLD"]) and vol >= av * 2.5 and body >= atr * 1.5 and solid
             print(f"[{datetime.now()}] [{'EU/US' if eu else 'ASIA'}] {s} | Hrg:{pr} | 1H:{t1h} | RSI:{rsi:.1f} | Pos:{aside if asym==s else 'None'}")
@@ -142,8 +143,8 @@ def run_once():
                     if q > 0 and bear and rsi > 25: ex.create_market_sell_order(s, q, params={"positionSide": "SHORT"}); set_sl(s, 'short', q, pr * (1 + HSL)); print(f"SHORT VOL {s}"); return
                 elif not eu and vok:
                     q = calc_qty(s, pr, HMOD, free_u)
-                    if q > 0 and pv['rsi'] < 28 and bull: ex.create_market_buy_order(s, q, params={"positionSide": "LONG"}); set_sl(s, 'long', q, pr * (1 - HSL)); print(f"LONG ASIA {s}"); return
-                    if q > 0 and pv['rsi'] > 72 and bear: ex.create_market_sell_order(s, q, params={"positionSide": "SHORT"}); set_sl(s, 'short', q, pr * (1 + HSL)); print(f"SHORT ASIA {s}"); return
+                    if q > 0 and pv2['rsi'] < 28 and pv_bull and bull and pr > pv['close']: ex.create_market_buy_order(s, q, params={"positionSide": "LONG"}); set_sl(s, 'long', q, pr * (1 - HSL)); print(f"LONG ASIA 2C {s}"); return
+                    if q > 0 and pv2['rsi'] > 72 and pv_bear and bear and pr < pv['close']: ex.create_market_sell_order(s, q, params={"positionSide": "SHORT"}); set_sl(s, 'short', q, pr * (1 + HSL)); print(f"SHORT ASIA 2C {s}"); return
         except Exception as e: print(f"Err {s}:", e)
         time.sleep(3)
 
