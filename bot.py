@@ -100,15 +100,15 @@ def run_once():
                 bm = ATR_M if eu else F_ATR
                 if aside == 'long':
                     hi = max(aent, se['high'].max()); lk = eu and ((hi - aent) / aent) >= LOCK
-                    tr = max(hi - (atr * (T_ATR if lk else bm)), aent * 1.0015) if lk else hi - (atr * bm)
+                    tr = max(hi - (atr * (T_ATR if lk else bm)), aent * 1.0025) if lk else hi - (atr * bm)
                     lv = max(aent * (1 - HSL), tr)
-                    if pr < tr or ((not eu) and bear and pr >= aent * 1.002): close_p(s, 'long', aqty); print(f"TUTUP LONG {s}"); return
+                    if pr < tr or ((not eu) and bear and pr >= aent * 1.003): close_p(s, 'long', aqty); print(f"TUTUP LONG {s}"); return
                     if lv < pr * 0.999: set_sl(s, 'long', aqty, lv)
                 elif aside == 'short':
                     lo = min(aent, se['low'].min()); lk = eu and ((aent - lo) / aent) >= LOCK
-                    tr = min(lo + (atr * (T_ATR if lk else bm)), aent * 0.9985) if lk else lo + (atr * bm)
+                    tr = min(lo + (atr * (T_ATR if lk else bm)), aent * 0.9975) if lk else lo + (atr * bm)
                     lv = min(aent * (1 + HSL), tr)
-                    if pr > tr or ((not eu) and bull and pr <= aent * 0.998): close_p(s, 'short', aqty); print(f"TUTUP SHORT {s}"); return
+                    if pr > tr or ((not eu) and bull and pr <= aent * 0.997): close_p(s, 'short', aqty); print(f"TUTUP SHORT {s}"); return
                     if lv > pr * 1.001: set_sl(s, 'short', aqty, lv)
                 if aside == 'long' and eu and rsi < 30 and bull and vok:
                     q = get_qty(s, pr, MOD)
