@@ -135,15 +135,17 @@ def run_once():
                 bm = ATR_MULT if eu_us else FAST_ATR
                 if act_side == 'long':
                     hi = max(act_entry, se['high'].max())
-                    lk = eu_us and ((hi - act_entry) / act_entry) >= PROFIT_LOCK_PCT
-                    tr = max(hi - (atr * (TIGHT_ATR if lk else bm)), act_entry * 1.0015) if lk else hi - (atr * bm)
-                    if price < tr:
+                    lk = ((hi - act_entry) / act_entry) >= PROFIT_LOCK_PCT
+                    mult = (0.5 if not eu_us else TIGHT_ATR) if lk else bm
+                    tr = max(hi - (atr * mult), act_entry * 1.0015) if lk else hi - (atr * bm)
+                    if price < tr or (not eu_us and lk and bear):
                         close_pos(s, 'long', act_qty); print(f"TUTUP LONG {s} | Trail: {tr:.2f}"); return
                 elif act_side == 'short':
                     lo = min(act_entry, se['low'].min())
-                    lk = eu_us and ((act_entry - lo) / act_entry) >= PROFIT_LOCK_PCT
-                    tr = min(lo + (atr * (TIGHT_ATR if lk else bm)), act_entry * 0.9985) if lk else lo + (atr * bm)
-                    if price > tr:
+                    lk = ((act_entry - lo) / act_entry) >= PROFIT_LOCK_PCT
+                    mult = (0.5 if not eu_us else TIGHT_ATR) if lk else bm
+                    tr = min(lo + (atr * mult), act_entry * 0.9985) if lk else lo + (atr * bm)
+                    if price > tr or (not eu_us and lk and bull):
                         close_pos(s, 'short', act_qty); print(f"TUTUP SHORT {s} | Trail: {tr:.2f}"); return
 
                 if act_side == 'long' and eu_us and rsi < 30 and bull and vol_ok:
