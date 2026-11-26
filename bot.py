@@ -64,7 +64,7 @@ def set_sl(s, side, qty, sp):
     for i in range(3):
         try:
             ex.cancel_all_orders(s); time.sleep(1)
-            ex.create_order(s, 'STOP_MARKET', 'sell' if side == 'long' else 'buy', qty, None, {'stopPrice': float(ex.price_to_precision(s, sp)), 'positionSide': side.upper(), 'reduceOnly': True})
+            ex.create_order(s, 'STOP_MARKET', 'sell' if side == 'long' else 'buy', qty, None, {'stopPrice': float(ex.price_to_precision(s, sp)), 'positionSide': side.upper()})
             return
         except Exception as e:
             if i < 2: time.sleep(2)
@@ -74,8 +74,8 @@ def close_p(s, side, qty):
     for i in range(3):
         try:
             ex.cancel_all_orders(s); time.sleep(1)
-            if side == 'long': ex.create_market_sell_order(s, qty, params={"positionSide": "LONG", "reduceOnly": True})
-            else: ex.create_market_buy_order(s, qty, params={"positionSide": "SHORT", "reduceOnly": True})
+            if side == 'long': ex.create_market_sell_order(s, qty, params={"positionSide": "LONG"})
+            else: ex.create_market_buy_order(s, qty, params={"positionSide": "SHORT"})
             return
         except Exception as e:
             if i < 2: time.sleep(2)
