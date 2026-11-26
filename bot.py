@@ -10,9 +10,9 @@ ex = ccxt.bingx({
     'options': {'defaultType': 'swap'}
 })
 
-LEV, SLOT_PCT = 2, 0.25          # 25% modal bebas per aset (2x leverage = 50% posisi per aset)
-ADX_MIN, VOL_MULT = 25, 1.1      # Filter kekuatan tren & partisipasi volume institusi
-LOCK_PCT, FLOOR_PCT = 0.004, 0.0025  # Kunci profit di +0.40%, lantai bersih minimal +0.25% (di atas fee)
+LEV, SLOT_PCT = 2, 0.50             # 50% modal bebas per transaksi (2x leverage, 1 posisi aktif bergantian)
+ADX_MIN, VOL_MULT = 25, 1.1         # Filter kekuatan tren & partisipasi volume institusi
+LOCK_PCT, FLOOR_PCT = 0.004, 0.0025 # Kunci profit di +0.40%, lantai bersih minimal +0.25% (di atas fee)
 HSL_PCT, TRAIL_ATR, SHARP_ATR = 0.020, 1.2, 0.4
 
 def fetch_ohlcv_safe(sym, tf, lim=250):
@@ -86,7 +86,7 @@ def close_position(sym, side, qty):
 def run_once():
     gold = get_gold_symbol()
     configs = [(gold, "15m", "1h"), ("BTC/USDT:USDT", "1h", "4h")]
-    syms = [c[0] for c in configs]
+    syms = [c for c in configs]
     for s in syms:
         try: ex.set_leverage(LEV, s, params={"side": "LONG"}); ex.set_leverage(LEV, s, params={"side": "SHORT"}); time.sleep(0.5)
         except Exception: pass
@@ -106,7 +106,7 @@ def run_once():
             bull, bear = c['close'] > c['open'], c['close'] < c['open']
             vol_ok = c['volume'] >= (c['avol'] * VOL_MULT)
             sharp = (body >= atr * 1.8) and solid
-            print(f"[{datetime.now()}] [INST] {sym} ({tf_exec}/{tf_macro}) | Hrg:{pr} | Macro:{'UP' if macro_up else 'DN'} | ADX:{adx:.1f} | Pos:{pos_map.get(sym, ('None',))[0]}")
+            print(f"[{datetime.now()}] [INST] {sym} ({tf_exec}/{tf_macro}) | Hrg:{pr} | Macro:{'UP' if macro_up else 'DN'} | ADX:{adx:.1f} | Pos:{pos_map.get(sym, ('None',))}")
 
             if sym in pos_map:
                 side, qty, entry, ts = pos_map[sym]
@@ -117,25 +117,25 @@ def run_once():
                     hi = max(entry, se['high'].max())
                     if ((hi - entry) / entry) >= LOCK_PCT:
                         tr = max(hi - (atr * (SHARP_ATR if (bull and sharp) else TRAIL_ATR)), entry * (1 + FLOOR_PCT))
-                        if pr < tr: close_position(sym, 'long', qty); print(f"PROFIT EXIT LONG {sym}"); continue
+                        if pr < tr: close_position(sym, 'long', qty); print(f"PROFIT EXIT LONG {sym}"); return
                         if tr < pr * 0.999: place_stop(sym, 'long', qty, tr)
                 elif side == 'short':
                     lo = min(entry, se['low'].min())
                     if ((entry - lo) / entry) >= LOCK_PCT:
                         tr = min(lo + (atr * (SHARP_ATR if (bear and sharp) else TRAIL_ATR)), entry * (1 - FLOOR_PCT))
-                        if pr > tr: close_position(sym, 'short', qty); print(f"PROFIT EXIT SHORT {sym}"); continue
+                        if pr > tr: close_position(sym, 'short', qty); print(f"PROFIT EXIT SHORT {sym}"); return
                         if tr > pr * 1.001: place_stop(sym, 'short', qty, tr)
-            else:
+            elif not pos_map:
                 if adx > ADX_MIN and vol_ok:
                     notional = free_usdt * SLOT_PCT * LEV
                     qty = 0 if notional < 11 else float(ex.amount_to_precision(sym, notional / pr))
                     if qty > 0:
                         if macro_up and pr > c['ema200'] and bull and rsi < 72:
                             ex.create_market_buy_order(sym, qty, params={"positionSide": "LONG"})
-                            place_stop(sym, 'long', qty, pr * (1 - HSL_PCT)); print(f"ENTRY LONG {sym}")
+                            place_stop(sym, 'long', qty, pr * (1 - HSL_PCT)); print(f"ENTRY LONG {sym}"); return
                         elif (not macro_up) and pr < c['ema200'] and bear and rsi > 28:
                             ex.create_market_sell_order(sym, qty, params={"positionSide": "SHORT"})
-                            place_stop(sym, 'short', qty, pr * (1 + HSL_PCT)); print(f"ENTRY SHORT {sym}")
+                            place_stop(sym, 'short', qty, pr * (1 + HSL_PCT)); print(f"ENTRY SHORT {sym}"); return
         except Exception as e: print(f"Err {sym}:", e)
         time.sleep(2)
 
