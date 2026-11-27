@@ -120,8 +120,9 @@ def close_position(sym, side, qty):
 
 def run_once():
     gold = get_gold_symbol()
-    configs = [(gold, "15m", "1h"), ("BTC/USDT:USDT", "1h", "4h")]
-    syms = [cfg[0] for cfg in configs]
+    btc = "BTC/USDT:USDT"
+    syms = [gold, btc]
+    configs = [(gold, "15m", "1h"), (btc, "1h", "4h")]
     for s in syms:
         try:
             ex.set_leverage(LEV, s, params={"side": "LONG"})
@@ -146,7 +147,7 @@ def run_once():
             bull, bear = c['close'] > c['open'], c['close'] < c['open']
             vol_ok = c['volume'] >= (c['avol'] * VOL_MULT)
             sharp = (body >= atr * 1.8) and solid
-            status_pos = pos_map[sym][0] if sym in pos_map else "None"
+            status_pos = pos_map[sym] if sym in pos_map else "None"
             print(f"[{datetime.now()}] [INST] {sym} ({tf_exec}/{tf_macro}) | Hrg:{pr} | Macro:{'UP' if macro_up else 'DN'} | ADX:{adx:.1f} | Pos:{status_pos}")
 
             if sym in pos_map:
