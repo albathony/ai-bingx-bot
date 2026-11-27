@@ -115,14 +115,18 @@ def run_once():
                 if se.empty: se = df.iloc[-2:]
                 if side == 'long':
                     hi = max(entry, se['high'].max())
-                    if ((hi - entry) / entry) >= LOCK_PCT:
-                        tr = max(hi - (atr * (SHARP_ATR if (bull and sharp) else TRAIL_ATR)), entry * (1 + FLOOR_PCT))
+                    gain_pct = (hi - entry) / entry
+                    if gain_pct >= LOCK_PCT:
+                        floor_p = entry + ((hi - entry) * 0.55) if gain_pct >= 0.010 else entry * (1 + FLOOR_PCT)
+                        tr = max(hi - (atr * (SHARP_ATR if (bull and sharp) else TRAIL_ATR)), floor_p)
                         if pr < tr: close_position(sym, 'long', qty); print(f"PROFIT EXIT LONG {sym}"); return
                         if tr < pr * 0.999: place_stop(sym, 'long', qty, tr)
                 elif side == 'short':
                     lo = min(entry, se['low'].min())
-                    if ((entry - lo) / entry) >= LOCK_PCT:
-                        tr = min(lo + (atr * (SHARP_ATR if (bear and sharp) else TRAIL_ATR)), entry * (1 - FLOOR_PCT))
+                    gain_pct = (entry - lo) / entry
+                    if gain_pct >= LOCK_PCT:
+                        floor_p = entry - ((entry - lo) * 0.55) if gain_pct >= 0.010 else entry * (1 - FLOOR_PCT)
+                        tr = min(lo + (atr * (SHARP_ATR if (bear and sharp) else TRAIL_ATR)), floor_p)
                         if pr > tr: close_position(sym, 'short', qty); print(f"PROFIT EXIT SHORT {sym}"); return
                         if tr > pr * 1.001: place_stop(sym, 'short', qty, tr)
             elif not pos_map:
