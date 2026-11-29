@@ -1,5 +1,5 @@
 import os, time, ccxt
-from datetime import datetime
+from datetime import datetime, timezone
 import pandas as pd
 import numpy as np
 
@@ -123,6 +123,8 @@ def run_once():
     btc = "BTC/USDT:USDT"
     syms = [gold, btc]
     configs = [(gold, "15m", "1h"), (btc, "1h", "4h")]
+    is_weekend = datetime.now(timezone.utc).weekday() >= 5  # Sabtu & Minggu UTC libur entry emas
+
     for s in syms:
         try:
             ex.set_leverage(LEV, s, params={"side": "LONG"})
@@ -148,7 +150,8 @@ def run_once():
             vol_ok = c['volume'] >= (c['avol'] * VOL_MULT)
             sharp = (body >= atr * 1.8) and solid
             status_pos = pos_map[sym] if sym in pos_map else "None"
-            print(f"[{datetime.now()}] [INST] {sym} ({tf_exec}/{tf_macro}) | Hrg:{pr} | Macro:{'UP' if macro_up else 'DN'} | ADX:{adx:.1f} | Pos:{status_pos}")
+            wk_tag = " [WEEKEND-LOCK]" if (sym == gold and is_weekend) else ""
+            print(f"[{datetime.now()}] [INST] {sym}{wk_tag} ({tf_exec}/{tf_macro}) | Hrg:{pr} | Macro:{'UP' if macro_up else 'DN'} | ADX:{adx:.1f} | Pos:{status_pos}")
 
             if sym in pos_map:
                 side, qty, entry, ts = pos_map[sym]
@@ -181,6 +184,8 @@ def run_once():
                         if tr > pr * 1.001:
                             place_stop(sym, 'short', qty, tr)
             elif not pos_map:
+                if sym == gold and is_weekend:
+                    continue
                 if adx > ADX_MIN and vol_ok:
                     notional = free_usdt * SLOT_PCT * LEV
                     qty = 0 if notional < 11 else float(ex.amount_to_precision(sym, notional / pr))
