@@ -50,12 +50,11 @@ def get_active_positions(syms):
     return pos_map
 
 def get_entry_ts(sym, fb):
-    if fb > 0: return fb
     try:
         t = ex.fetch_my_trades(sym, limit=5)
         if t: return int(t[-1]['timestamp'])
     except Exception: pass
-    return int((time.time() - 900) * 1000)
+    return fb if fb > 0 else int(time.time() * 1000)
 
 def log_last_closed_trade(sym, bal_usdt):
     try:
@@ -120,11 +119,10 @@ def run_once():
 
             if sym in pos_map:
                 side, qty, entry, ts = pos_map[sym]
-                tf_ms = 3600000 if tf_exec == "1h" else 900000
-                se = df[df['ts'] >= (get_entry_ts(sym, ts) - tf_ms)]
-                if se.empty: se = df.iloc[-2:]
+                ets = get_entry_ts(sym, ts)
+                se = df[df['ts'] >= ets]
                 if side == 'long':
-                    hi = max(entry, se['high'].max())
+                    hi = max(entry, pr, se['high'].max() if not se.empty else entry)
                     gain_pct, cur_pct = (hi - entry) / entry, ((pr - entry) / entry) * 100
                     if gain_pct >= LOCK_PCT:
                         floor_p = entry + ((hi - entry) * 0.55) if gain_pct >= 0.010 else entry * (1 + FLOOR_PCT)
@@ -134,7 +132,7 @@ def run_once():
                             catat_log(f"KELUAR PROFIT [{sym}] LONG | Entry:{entry} -> Exit:{pr} | Profit Hrg:{cur_pct:+.2f}% | Saldo:{float(ex.fetch_balance()['USDT']['free']):.2f} USDT"); return
                         if tr < pr * 0.999: place_stop(sym, 'long', qty, tr)
                 elif side == 'short':
-                    lo = min(entry, se['low'].min())
+                    lo = min(entry, pr, se['low'].min() if not se.empty else entry)
                     gain_pct, cur_pct = (entry - lo) / entry, ((entry - pr) / entry) * 100
                     if gain_pct >= LOCK_PCT:
                         floor_p = entry - ((entry - lo) * 0.55) if gain_pct >= 0.010 else entry * (1 - FLOOR_PCT)
