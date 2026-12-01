@@ -108,54 +108,56 @@ def run_once():
             df_m = pd.DataFrame(fetch_ohlcv_safe(sym, tf_macro, 80), columns=['ts', 'o', 'h', 'l', 'c', 'v']); time.sleep(0.5)
             macro_up = df_m['c'].iloc[-2] > df_m['c'].ewm(span=50, adjust=False).mean().iloc[-2]
             df = calc_indicators(pd.DataFrame(fetch_ohlcv_safe(sym, tf_exec, 250), columns=['ts', 'open', 'high', 'low', 'close', 'volume']))
-            c = df.iloc[-2]
+            c, live = df.iloc[-2], df.iloc[-1]
             pr, atr, rsi, adx = c['close'], c['atr'], c['rsi'], c['adx']
+            live_pr = live['close']
+            live_bull, live_bear = live['close'] > live['open'], live['close'] < live['open']
             body, rng = abs(c['close'] - c['open']), c['high'] - c['low']
             solid = (body / rng) >= 0.55 if rng > 0 else False
             bull, bear = c['close'] > c['open'], c['close'] < c['open']
             vol_ok, sharp = c['volume'] >= (c['avol'] * VOL_MULT), (body >= atr * 1.8) and solid
             wk_tag = " [WEEKEND-LOCK]" if (sym == gold and is_weekend) else ""
-            print(f"[INST] {sym}{wk_tag} ({tf_exec}/{tf_macro}) | Hrg:{pr} | Macro:{'UP' if macro_up else 'DN'} | ADX:{adx:.1f} | Pos:{pos_map[sym] if sym in pos_map else 'None'}")
+            print(f"[INST] {sym}{wk_tag} ({tf_exec}/{tf_macro}) | Hrg:{live_pr} | Macro:{'UP' if macro_up else 'DN'} | ADX:{adx:.1f} | Live:{'UP' if live_bull else ('DN' if live_bear else 'FLAT')} | Pos:{pos_map[sym] if sym in pos_map else 'None'}")
 
             if sym in pos_map:
                 side, qty, entry, ts = pos_map[sym]
                 ets = get_entry_ts(sym, ts)
                 se = df[df['ts'] >= ets]
                 if side == 'long':
-                    hi = max(entry, pr, se['high'].max() if not se.empty else entry)
-                    gain_pct, cur_pct = (hi - entry) / entry, ((pr - entry) / entry) * 100
+                    hi = max(entry, live_pr, se['high'].max() if not se.empty else entry)
+                    gain_pct, cur_pct = (hi - entry) / entry, ((live_pr - entry) / entry) * 100
                     if gain_pct >= LOCK_PCT:
                         floor_p = entry + ((hi - entry) * 0.55) if gain_pct >= 0.010 else entry * (1 + FLOOR_PCT)
                         tr = max(hi - (atr * (SHARP_ATR if (bull and sharp) else TRAIL_ATR)), floor_p)
-                        if pr < tr:
+                        if live_pr < tr:
                             close_position(sym, 'long', qty); time.sleep(1)
-                            catat_log(f"KELUAR PROFIT [{sym}] LONG | Entry:{entry} -> Exit:{pr} | Profit Hrg:{cur_pct:+.2f}% | Saldo:{float(ex.fetch_balance()['USDT']['free']):.2f} USDT"); return
-                        if tr < pr * 0.999: place_stop(sym, 'long', qty, tr)
+                            catat_log(f"KELUAR PROFIT [{sym}] LONG | Entry:{entry} -> Exit:{live_pr} | Profit Hrg:{cur_pct:+.2f}% | Saldo:{float(ex.fetch_balance()['USDT']['free']):.2f} USDT"); return
+                        if tr < live_pr * 0.999: place_stop(sym, 'long', qty, tr)
                 elif side == 'short':
-                    lo = min(entry, pr, se['low'].min() if not se.empty else entry)
-                    gain_pct, cur_pct = (entry - lo) / entry, ((entry - pr) / entry) * 100
+                    lo = min(entry, live_pr, se['low'].min() if not se.empty else entry)
+                    gain_pct, cur_pct = (entry - lo) / entry, ((entry - live_pr) / entry) * 100
                     if gain_pct >= LOCK_PCT:
                         floor_p = entry - ((entry - lo) * 0.55) if gain_pct >= 0.010 else entry * (1 - FLOOR_PCT)
                         tr = min(lo + (atr * (SHARP_ATR if (bear and sharp) else TRAIL_ATR)), floor_p)
-                        if pr > tr:
+                        if live_pr > tr:
                             close_position(sym, 'short', qty); time.sleep(1)
-                            catat_log(f"KELUAR PROFIT [{sym}] SHORT | Entry:{entry} -> Exit:{pr} | Profit Hrg:{cur_pct:+.2f}% | Saldo:{float(ex.fetch_balance()['USDT']['free']):.2f} USDT"); return
-                        if tr > pr * 1.001: place_stop(sym, 'short', qty, tr)
+                            catat_log(f"KELUAR PROFIT [{sym}] SHORT | Entry:{entry} -> Exit:{live_pr} | Profit Hrg:{cur_pct:+.2f}% | Saldo:{float(ex.fetch_balance()['USDT']['free']):.2f} USDT"); return
+                        if tr > live_pr * 1.001: place_stop(sym, 'short', qty, tr)
             elif not pos_map:
                 log_last_closed_trade(sym, free_usdt)
                 if sym == gold and is_weekend: continue
                 if adx > ADX_MIN and vol_ok:
                     notional = free_usdt * SLOT_PCT * LEV
-                    qty = 0 if notional < 11 else float(ex.amount_to_precision(sym, notional / pr))
+                    qty = 0 if notional < 11 else float(ex.amount_to_precision(sym, notional / live_pr))
                     if qty > 0:
-                        if macro_up and pr > c['ema200'] and bull and rsi < 72:
+                        if macro_up and pr > c['ema200'] and bull and live_bull and rsi < 72:
                             ex.create_market_buy_order(sym, qty, params={"positionSide": "LONG"})
-                            sp = place_stop(sym, 'long', qty, pr * (1 - HSL_PCT))
-                            catat_log(f"MASUK [{sym}] LONG | Hrg:{pr} | Qty:{qty} | Modal:{free_usdt*SLOT_PCT:.2f} USDT (2x) | SL Awal:{sp}"); return
-                        elif (not macro_up) and pr < c['ema200'] and bear and rsi > 28:
+                            sp = place_stop(sym, 'long', qty, live_pr * (1 - HSL_PCT))
+                            catat_log(f"MASUK [{sym}] LONG | Hrg:{live_pr} | Qty:{qty} | Modal:{free_usdt*SLOT_PCT:.2f} USDT (2x) | SL Awal:{sp}"); return
+                        elif (not macro_up) and pr < c['ema200'] and bear and live_bear and rsi > 28:
                             ex.create_market_sell_order(sym, qty, params={"positionSide": "SHORT"})
-                            sp = place_stop(sym, 'short', qty, pr * (1 + HSL_PCT))
-                            catat_log(f"MASUK [{sym}] SHORT | Hrg:{pr} | Qty:{qty} | Modal:{free_usdt*SLOT_PCT:.2f} USDT (2x) | SL Awal:{sp}"); return
+                            sp = place_stop(sym, 'short', qty, live_pr * (1 + HSL_PCT))
+                            catat_log(f"MASUK [{sym}] SHORT | Hrg:{live_pr} | Qty:{qty} | Modal:{free_usdt*SLOT_PCT:.2f} USDT (2x) | SL Awal:{sp}"); return
         except Exception as e: print(f"Err {sym}:", e)
         time.sleep(2)
 
