@@ -5,7 +5,7 @@ import numpy as np
 
 ex = ccxt.bingx({'apiKey': os.environ.get("BINGX_API_KEY"), 'secret': os.environ.get("BINGX_SECRET_KEY"), 'enableRateLimit': True, 'options': {'defaultType': 'swap'}})
 LEV, SLOT_PCT, ADX_MIN, VOL_MULT = 2, 0.50, 25, 1.1
-LOCK_PCT, FLOOR_PCT, HSL_PCT, TRAIL_ATR, SHARP_ATR = 0.004, 0.0025, 0.020, 1.2, 0.4
+LOCK_PCT, FLOOR_PCT, HSL_PCT, TRAIL_ATR = 0.005, 0.0015, 0.020, 1.8
 WIB = timezone(timedelta(hours=7))
 
 def catat_log(teks):
@@ -58,20 +58,31 @@ def get_entry_ts(sym, fb):
 
 def log_last_closed_trade(sym, bal_usdt):
     try:
-        trades = ex.fetch_my_trades(sym, limit=2)
-        if trades:
-            t = trades[-1]
+        trades = ex.fetch_my_trades(sym, limit=3)
+        sudah = open("laporan_mingguan.txt").read() if os.path.exists("laporan_mingguan.txt") else ""
+        for t in trades:
             tid = str(t.get('id') or t.get('timestamp'))
-            pnl = float(t.get('info', {}).get('realizedPnl') or t.get('info', {}).get('profit') or 0)
-            sudah = open("laporan_mingguan.txt").read() if os.path.exists("laporan_mingguan.txt") else ""
+            info = t.get('info', {})
+            pnl = float(info.get('realisedPnl') or info.get('realizedPnl') or info.get('profit') or 0)
             if pnl != 0 and tid not in sudah:
                 catat_log(f"TUTUP SERVER [{sym}] | ID:{tid} | Arah:{t['side'].upper()} | Hrg:{t['price']} | PnL:{pnl:+.4f} USDT | Saldo:{bal_usdt:.2f} USDT")
+                sudah += tid
+    except Exception: pass
+
+def clear_all_stops(sym):
+    for p in [{}, {'type': 'STOP_MARKET'}, {'stop': True}]:
+        try: ex.cancel_all_orders(sym, params=p)
+        except Exception: pass
+    try:
+        for o in ex.fetch_open_orders(sym, params={'stop': True}):
+            try: ex.cancel_order(o['id'], sym, params={'stop': True})
+            except Exception: pass
     except Exception: pass
 
 def place_stop(sym, side, qty, stop_price):
     for i in range(3):
         try:
-            ex.cancel_all_orders(sym); time.sleep(1)
+            clear_all_stops(sym); time.sleep(1)
             sp = float(ex.price_to_precision(sym, stop_price))
             ex.create_order(sym, 'STOP_MARKET', 'sell' if side == 'long' else 'buy', qty, None, {'stopPrice': sp, 'positionSide': side.upper()})
             return sp
@@ -83,7 +94,7 @@ def place_stop(sym, side, qty, stop_price):
 def close_position(sym, side, qty):
     for i in range(3):
         try:
-            ex.cancel_all_orders(sym); time.sleep(1)
+            clear_all_stops(sym); time.sleep(1)
             if side == 'long': ex.create_market_sell_order(sym, qty, params={"positionSide": "LONG"})
             else: ex.create_market_buy_order(sym, qty, params={"positionSide": "SHORT"})
             return
@@ -112,10 +123,8 @@ def run_once():
             pr, atr, rsi, adx = c['close'], c['atr'], c['rsi'], c['adx']
             live_pr = live['close']
             live_bull, live_bear = live['close'] > live['open'], live['close'] < live['open']
-            body, rng = abs(c['close'] - c['open']), c['high'] - c['low']
-            solid = (body / rng) >= 0.55 if rng > 0 else False
             bull, bear = c['close'] > c['open'], c['close'] < c['open']
-            vol_ok, sharp = c['volume'] >= (c['avol'] * VOL_MULT), (body >= atr * 1.8) and solid
+            vol_ok = c['volume'] >= (c['avol'] * VOL_MULT)
             wk_tag = " [WEEKEND-LOCK]" if (sym == gold and is_weekend) else ""
             print(f"[INST] {sym}{wk_tag} ({tf_exec}/{tf_macro}) | Hrg:{live_pr} | Macro:{'UP' if macro_up else 'DN'} | ADX:{adx:.1f} | Live:{'UP' if live_bull else ('DN' if live_bear else 'FLAT')} | Pos:{pos_map[sym] if sym in pos_map else 'None'}")
 
@@ -127,8 +136,7 @@ def run_once():
                     hi = max(entry, live_pr, se['high'].max() if not se.empty else entry)
                     gain_pct, cur_pct = (hi - entry) / entry, ((live_pr - entry) / entry) * 100
                     if gain_pct >= LOCK_PCT:
-                        floor_p = entry + ((hi - entry) * 0.55) if gain_pct >= 0.010 else entry * (1 + FLOOR_PCT)
-                        tr = max(hi - (atr * (SHARP_ATR if (bull and sharp) else TRAIL_ATR)), floor_p)
+                        tr = max(hi - (atr * TRAIL_ATR), entry + ((hi - entry) * 0.50)) if gain_pct >= 0.010 else entry * (1 + FLOOR_PCT)
                         if live_pr < tr:
                             close_position(sym, 'long', qty); time.sleep(1)
                             catat_log(f"KELUAR PROFIT [{sym}] LONG | Entry:{entry} -> Exit:{live_pr} | Profit Hrg:{cur_pct:+.2f}% | Saldo:{float(ex.fetch_balance()['USDT']['free']):.2f} USDT"); return
@@ -137,8 +145,7 @@ def run_once():
                     lo = min(entry, live_pr, se['low'].min() if not se.empty else entry)
                     gain_pct, cur_pct = (entry - lo) / entry, ((entry - live_pr) / entry) * 100
                     if gain_pct >= LOCK_PCT:
-                        floor_p = entry - ((entry - lo) * 0.55) if gain_pct >= 0.010 else entry * (1 - FLOOR_PCT)
-                        tr = min(lo + (atr * (SHARP_ATR if (bear and sharp) else TRAIL_ATR)), floor_p)
+                        tr = min(lo + (atr * TRAIL_ATR), entry - ((entry - lo) * 0.50)) if gain_pct >= 0.010 else entry * (1 - FLOOR_PCT)
                         if live_pr > tr:
                             close_position(sym, 'short', qty); time.sleep(1)
                             catat_log(f"KELUAR PROFIT [{sym}] SHORT | Entry:{entry} -> Exit:{live_pr} | Profit Hrg:{cur_pct:+.2f}% | Saldo:{float(ex.fetch_balance()['USDT']['free']):.2f} USDT"); return
