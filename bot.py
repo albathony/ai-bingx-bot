@@ -4,7 +4,7 @@ import pandas as pd
 import numpy as np
 
 ex = ccxt.bingx({'apiKey': os.environ.get("BINGX_API_KEY"), 'secret': os.environ.get("BINGX_SECRET_KEY"), 'enableRateLimit': True, 'options': {'defaultType': 'swap'}})
-LEV, SLOT_PCT, ADX_MIN, VOL_MULT = 2, 0.50, 25, 1.1
+LEV, SLOT_PCT, VOL_MULT = 2, 0.50, 1.0
 LOCK_PCT, FLOOR_PCT, HSL_PCT, TRAIL_ATR = 0.005, 0.0015, 0.020, 1.8
 WIB = timezone(timedelta(hours=7))
 
@@ -30,16 +30,14 @@ def get_gold_symbol():
     return "XAUT/USDT:USDT"
 
 def calc_indicators(df):
-    df['ema200'], df['avol'] = df['close'].ewm(span=200, adjust=False).mean(), df['volume'].rolling(20).mean()
+    df['ema21'] = df['close'].ewm(span=21, adjust=False).mean()
+    df['ema200'] = df['close'].ewm(span=200, adjust=False).mean()
+    df['avol'] = df['volume'].rolling(20).mean()
     d = df['close'].diff()
     g, l = (d.where(d > 0, 0)).rolling(14).mean(), (-d.where(d < 0, 0)).rolling(14).mean().replace(0, np.nan)
     df['rsi'] = (100 - (100 / (1 + (g / l)))).fillna(50)
     tr = pd.concat([df['high']-df['low'], np.abs(df['high']-df['close'].shift()), np.abs(df['low']-df['close'].shift())], axis=1).max(axis=1)
     df['atr'] = tr.rolling(14).mean()
-    up, dn = df['high']-df['high'].shift(), df['low'].shift()-df['low']
-    pdm, mdm = np.where((up > dn) & (up > 0), up, 0.0), np.where((dn > up) & (dn > 0), dn, 0.0)
-    pdi, mdi = 100 * (pd.Series(pdm).rolling(14).mean() / df['atr']), 100 * (pd.Series(mdm).rolling(14).mean() / df['atr'])
-    df['adx'] = (100 * np.abs(pdi - mdi) / (pdi + mdi).replace(0, np.nan)).rolling(14).mean().fillna(0)
     return df
 
 def get_active_positions(syms):
@@ -119,14 +117,16 @@ def run_once():
             df_m = pd.DataFrame(fetch_ohlcv_safe(sym, tf_macro, 80), columns=['ts', 'o', 'h', 'l', 'c', 'v']); time.sleep(0.5)
             macro_up = df_m['c'].iloc[-2] > df_m['c'].ewm(span=50, adjust=False).mean().iloc[-2]
             df = calc_indicators(pd.DataFrame(fetch_ohlcv_safe(sym, tf_exec, 250), columns=['ts', 'open', 'high', 'low', 'close', 'volume']))
-            c, live = df.iloc[-2], df.iloc[-1]
-            pr, atr, rsi, adx = c['close'], c['atr'], c['rsi'], c['adx']
+            c, prev, live = df.iloc[-2], df.iloc[-3], df.iloc[-1]
+            pr, atr, rsi, ema21, ema200 = c['close'], c['atr'], c['rsi'], c['ema21'], c['ema200']
             live_pr = live['close']
             live_bull, live_bear = live['close'] > live['open'], live['close'] < live['open']
             bull, bear = c['close'] > c['open'], c['close'] < c['open']
             vol_ok = c['volume'] >= (c['avol'] * VOL_MULT)
+            near_ema21_long = (c['low'] <= ema21 + (atr * 0.5)) or (prev['low'] <= prev['ema21'] + (atr * 0.5))
+            near_ema21_short = (c['high'] >= ema21 - (atr * 0.5)) or (prev['high'] >= prev['ema21'] - (atr * 0.5))
             wk_tag = " [WEEKEND-LOCK]" if (sym == gold and is_weekend) else ""
-            print(f"[INST] {sym}{wk_tag} ({tf_exec}/{tf_macro}) | Hrg:{live_pr} | Macro:{'UP' if macro_up else 'DN'} | ADX:{adx:.1f} | RSI:{rsi:.1f} | Live:{'UP' if live_bull else ('DN' if live_bear else 'FLAT')} | Pos:{pos_map[sym] if sym in pos_map else 'None'}")
+            print(f"[INST] {sym}{wk_tag} ({tf_exec}/{tf_macro}) | Hrg:{live_pr} | EMA21:{ema21:.2f} | Macro:{'UP' if macro_up else 'DN'} | RSI:{rsi:.1f} | Live:{'UP' if live_bull else ('DN' if live_bear else 'FLAT')} | Pos:{pos_map[sym] if sym in pos_map else 'None'}")
 
             if sym in pos_map:
                 side, qty, entry, ts = pos_map[sym]
@@ -153,15 +153,15 @@ def run_once():
             elif not pos_map:
                 log_last_closed_trade(sym, free_usdt)
                 if sym == gold and is_weekend: continue
-                if adx > ADX_MIN and vol_ok:
+                if vol_ok:
                     notional = free_usdt * SLOT_PCT * LEV
                     qty = 0 if notional < 11 else float(ex.amount_to_precision(sym, notional / live_pr))
                     if qty > 0:
-                        if macro_up and pr > c['ema200'] and bull and live_bull and rsi < 62:
+                        if macro_up and pr > ema200 and pr > ema21 and near_ema21_long and bull and live_bull and (40 < rsi < 62):
                             ex.create_market_buy_order(sym, qty, params={"positionSide": "LONG"})
                             sp = place_stop(sym, 'long', qty, live_pr * (1 - HSL_PCT))
                             catat_log(f"MASUK [{sym}] LONG | Hrg:{live_pr} | Qty:{qty} | Modal:{free_usdt*SLOT_PCT:.2f} USDT (2x) | SL Awal:{sp}"); return
-                        elif (not macro_up) and pr < c['ema200'] and bear and live_bear and rsi > 38:
+                        elif (not macro_up) and pr < ema200 and pr < ema21 and near_ema21_short and bear and live_bear and (38 < rsi < 60):
                             ex.create_market_sell_order(sym, qty, params={"positionSide": "SHORT"})
                             sp = place_stop(sym, 'short', qty, live_pr * (1 + HSL_PCT))
                             catat_log(f"MASUK [{sym}] SHORT | Hrg:{live_pr} | Qty:{qty} | Modal:{free_usdt*SLOT_PCT:.2f} USDT (2x) | SL Awal:{sp}"); return
