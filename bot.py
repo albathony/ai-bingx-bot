@@ -126,7 +126,7 @@ def run_once():
             bull, bear = c['close'] > c['open'], c['close'] < c['open']
             vol_ok = c['volume'] >= (c['avol'] * VOL_MULT)
             wk_tag = " [WEEKEND-LOCK]" if (sym == gold and is_weekend) else ""
-            print(f"[INST] {sym}{wk_tag} ({tf_exec}/{tf_macro}) | Hrg:{live_pr} | Macro:{'UP' if macro_up else 'DN'} | ADX:{adx:.1f} | Live:{'UP' if live_bull else ('DN' if live_bear else 'FLAT')} | Pos:{pos_map[sym] if sym in pos_map else 'None'}")
+            print(f"[INST] {sym}{wk_tag} ({tf_exec}/{tf_macro}) | Hrg:{live_pr} | Macro:{'UP' if macro_up else 'DN'} | ADX:{adx:.1f} | RSI:{rsi:.1f} | Live:{'UP' if live_bull else ('DN' if live_bear else 'FLAT')} | Pos:{pos_map[sym] if sym in pos_map else 'None'}")
 
             if sym in pos_map:
                 side, qty, entry, ts = pos_map[sym]
@@ -157,11 +157,11 @@ def run_once():
                     notional = free_usdt * SLOT_PCT * LEV
                     qty = 0 if notional < 11 else float(ex.amount_to_precision(sym, notional / live_pr))
                     if qty > 0:
-                        if macro_up and pr > c['ema200'] and bull and live_bull and rsi < 72:
+                        if macro_up and pr > c['ema200'] and bull and live_bull and rsi < 62:
                             ex.create_market_buy_order(sym, qty, params={"positionSide": "LONG"})
                             sp = place_stop(sym, 'long', qty, live_pr * (1 - HSL_PCT))
                             catat_log(f"MASUK [{sym}] LONG | Hrg:{live_pr} | Qty:{qty} | Modal:{free_usdt*SLOT_PCT:.2f} USDT (2x) | SL Awal:{sp}"); return
-                        elif (not macro_up) and pr < c['ema200'] and bear and live_bear and rsi > 28:
+                        elif (not macro_up) and pr < c['ema200'] and bear and live_bear and rsi > 38:
                             ex.create_market_sell_order(sym, qty, params={"positionSide": "SHORT"})
                             sp = place_stop(sym, 'short', qty, live_pr * (1 + HSL_PCT))
                             catat_log(f"MASUK [{sym}] SHORT | Hrg:{live_pr} | Qty:{qty} | Modal:{free_usdt*SLOT_PCT:.2f} USDT (2x) | SL Awal:{sp}"); return
