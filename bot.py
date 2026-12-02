@@ -5,7 +5,7 @@ import numpy as np
 
 ex = ccxt.bingx({'apiKey': os.environ.get("BINGX_API_KEY"), 'secret': os.environ.get("BINGX_SECRET_KEY"), 'enableRateLimit': True, 'options': {'defaultType': 'swap'}})
 LEV, SLOT_PCT, VOL_MULT = 2, 0.50, 1.0
-LOCK_PCT, FLOOR_PCT, HSL_PCT, TRAIL_ATR = 0.005, 0.0015, 0.020, 1.8
+LOCK_PCT, FLOOR_PCT, HSL_PCT, TRAIL_ATR = 0.005, 0.0015, 0.015, 1.8
 WIB = timezone(timedelta(hours=7))
 
 def catat_log(teks):
@@ -30,8 +30,8 @@ def get_gold_symbol():
     return "XAUT/USDT:USDT"
 
 def calc_indicators(df):
-    df['ema21'] = df['close'].ewm(span=21, adjust=False).mean()
-    df['ema200'] = df['close'].ewm(span=200, adjust=False).mean()
+    sma20, std20 = df['close'].rolling(20).mean(), df['close'].rolling(20).std()
+    df['bb_up'], df['bb_lo'] = sma20 + (2 * std20), sma20 - (2 * std20)
     df['avol'] = df['volume'].rolling(20).mean()
     d = df['close'].diff()
     g, l = (d.where(d > 0, 0)).rolling(14).mean(), (-d.where(d < 0, 0)).rolling(14).mean().replace(0, np.nan)
@@ -102,7 +102,7 @@ def close_position(sym, side, qty):
 
 def run_once():
     gold, btc = get_gold_symbol(), "BTC/USDT:USDT"
-    syms, configs = [gold, btc], [(gold, "15m", "1h"), (btc, "1h", "4h")]
+    syms, configs = [gold, btc], [(gold, "15m"), (btc, "1h")]
     is_weekend = datetime.now(timezone.utc).weekday() >= 5
     for s in syms:
         try: ex.set_leverage(LEV, s, params={"side": "LONG"}); ex.set_leverage(LEV, s, params={"side": "SHORT"}); time.sleep(0.5)
@@ -112,21 +112,21 @@ def run_once():
     free_usdt = float(ex.fetch_balance()['USDT']['free'])
     if not os.path.exists("laporan_mingguan.txt"): catat_log(f"MULAI PENCATATAN MINGGUAN | Saldo Awal: {free_usdt:.2f} USDT")
 
-    for sym, tf_exec, tf_macro in configs:
+    for sym, tf_exec in configs:
         try:
-            df_m = pd.DataFrame(fetch_ohlcv_safe(sym, tf_macro, 80), columns=['ts', 'o', 'h', 'l', 'c', 'v']); time.sleep(0.5)
-            macro_up = df_m['c'].iloc[-2] > df_m['c'].ewm(span=50, adjust=False).mean().iloc[-2]
             df = calc_indicators(pd.DataFrame(fetch_ohlcv_safe(sym, tf_exec, 250), columns=['ts', 'open', 'high', 'low', 'close', 'volume']))
             c, prev, live = df.iloc[-2], df.iloc[-3], df.iloc[-1]
-            pr, atr, rsi, ema21, ema200 = c['close'], c['atr'], c['rsi'], c['ema21'], c['ema200']
+            pr, atr, rsi = c['close'], c['atr'], c['rsi']
             live_pr = live['close']
-            live_bull, live_bear = live['close'] > live['open'], live['close'] < live['open']
             bull, bear = c['close'] > c['open'], c['close'] < c['open']
             vol_ok = c['volume'] >= (c['avol'] * VOL_MULT)
-            near_ema21_long = (c['low'] <= ema21 + (atr * 0.5)) or (prev['low'] <= prev['ema21'] + (atr * 0.5))
-            near_ema21_short = (c['high'] >= ema21 - (atr * 0.5)) or (prev['high'] >= prev['ema21'] - (atr * 0.5))
+            prev_mid = (prev['open'] + prev['close']) / 2
+            ext_lo = (prev['rsi'] < 32) or (prev['low'] <= prev['bb_lo'])
+            ext_hi = (prev['rsi'] > 68) or (prev['high'] >= prev['bb_up'])
+            rev_long = ext_lo and (prev['close'] < prev['open']) and bull and (pr > prev_mid) and (rsi > prev['rsi'])
+            rev_short = ext_hi and (prev['close'] > prev['open']) and bear and (pr < prev_mid) and (rsi < prev['rsi'])
             wk_tag = " [WEEKEND-LOCK]" if (sym == gold and is_weekend) else ""
-            print(f"[INST] {sym}{wk_tag} ({tf_exec}/{tf_macro}) | Hrg:{live_pr} | EMA21:{ema21:.2f} | Macro:{'UP' if macro_up else 'DN'} | RSI:{rsi:.1f} | Live:{'UP' if live_bull else ('DN' if live_bear else 'FLAT')} | Pos:{pos_map[sym] if sym in pos_map else 'None'}")
+            print(f"[REV] {sym}{wk_tag} ({tf_exec}) | Hrg:{live_pr} | RSI:{prev['rsi']:.1f}->{rsi:.1f} | ExtLo:{ext_lo} | ExtHi:{ext_hi} | Pos:{pos_map[sym] if sym in pos_map else 'None'}")
 
             if sym in pos_map:
                 side, qty, entry, ts = pos_map[sym]
@@ -157,14 +157,14 @@ def run_once():
                     notional = free_usdt * SLOT_PCT * LEV
                     qty = 0 if notional < 11 else float(ex.amount_to_precision(sym, notional / live_pr))
                     if qty > 0:
-                        if macro_up and pr > ema200 and pr > ema21 and near_ema21_long and bull and live_bull and (40 < rsi < 62):
+                        if rev_long:
                             ex.create_market_buy_order(sym, qty, params={"positionSide": "LONG"})
                             sp = place_stop(sym, 'long', qty, live_pr * (1 - HSL_PCT))
-                            catat_log(f"MASUK [{sym}] LONG | Hrg:{live_pr} | Qty:{qty} | Modal:{free_usdt*SLOT_PCT:.2f} USDT (2x) | SL Awal:{sp}"); return
-                        elif (not macro_up) and pr < ema200 and pr < ema21 and near_ema21_short and bear and live_bear and (38 < rsi < 60):
+                            catat_log(f"MASUK REVERSAL [{sym}] LONG | Hrg:{live_pr} | Qty:{qty} | Modal:{free_usdt*SLOT_PCT:.2f} USDT (2x) | SL Awal:{sp}"); return
+                        elif rev_short:
                             ex.create_market_sell_order(sym, qty, params={"positionSide": "SHORT"})
                             sp = place_stop(sym, 'short', qty, live_pr * (1 + HSL_PCT))
-                            catat_log(f"MASUK [{sym}] SHORT | Hrg:{live_pr} | Qty:{qty} | Modal:{free_usdt*SLOT_PCT:.2f} USDT (2x) | SL Awal:{sp}"); return
+                            catat_log(f"MASUK REVERSAL [{sym}] SHORT | Hrg:{live_pr} | Qty:{qty} | Modal:{free_usdt*SLOT_PCT:.2f} USDT (2x) | SL Awal:{sp}"); return
         except Exception as e: print(f"Err {sym}:", e)
         time.sleep(2)
 
