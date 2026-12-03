@@ -22,7 +22,7 @@ def log(msg):
 
 def get_df(sym, tf):
     df = pd.DataFrame(ex.fetch_ohlcv(sym, tf, limit=100), columns=['ts','o','h','l','c','v'])
-    for p in:
+    for p in (6, 12, 24):
         d = df['c'].diff()
         df[f'r{p}'] = 100 - (100 / (1 + d.where(d>0,0).ewm(alpha=1/p).mean() / (-d.where(d<0,0)).ewm(alpha=1/p).mean().replace(0, np.nan)))
     tr = pd.concat([df['h']-df['l'], (df['h']-df['c'].shift()).abs(), (df['l']-df['c'].shift()).abs()], axis=1).max(axis=1)
