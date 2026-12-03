@@ -1,7 +1,7 @@
 name: AI BingX 24/7 Bot
 on:
   schedule:
-    - cron: '*/15 * * * *'
+    - cron: '*/5 * * * *'
   workflow_dispatch:
 
 permissions:
