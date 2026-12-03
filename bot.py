@@ -1,172 +1,94 @@
-import os, time, ccxt
-from datetime import datetime, timezone, timedelta
+import os, time, json, ccxt
 import pandas as pd
 import numpy as np
+from datetime import datetime, timezone, timedelta
+from google import genai
+from google.genai import types
 
 ex = ccxt.bingx({'apiKey': os.environ.get("BINGX_API_KEY"), 'secret': os.environ.get("BINGX_SECRET_KEY"), 'enableRateLimit': True, 'options': {'defaultType': 'swap'}})
-LEV, SLOT_PCT, VOL_MULT = 2, 0.50, 1.0
-LOCK_PCT, FLOOR_PCT, HSL_PCT, TRAIL_ATR = 0.005, 0.0015, 0.015, 1.8
+ai = genai.Client(api_key=os.environ.get("GEMINI_API_KEY")) if os.environ.get("GEMINI_API_KEY") else None
 WIB = timezone(timedelta(hours=7))
 
-def catat_log(teks):
-    baris = f"[{datetime.now(WIB).strftime('%Y-%m-%d %H:%M WIB (%a)')}] {teks}"
-    print(baris)
-    with open("laporan_mingguan.txt", "a", encoding="utf-8") as f: f.write(baris + "\n")
+# [Leverage, SL_Awal, Mulai_Trail, Pemicu_Pyramid, Mult_ATR, Min_ADX]
+CFG = {
+    "BTC/USDT:USDT":      [5, 0.025, 0.015, 0.018, 3.0, 22.0],
+    "1000PEPE/USDT:USDT": [4, 0.040, 0.025, 0.030, 3.2, 24.0]
+}
 
-def fetch_ohlcv_safe(sym, tf, lim=250):
-    for i in range(3):
-        try: return ex.fetch_ohlcv(sym, timeframe=tf, limit=lim)
-        except Exception as e:
-            if i < 2: time.sleep(3)
-            else: raise e
+def log(msg):
+    txt = f"[{datetime.now(WIB).strftime('%d/%m %H:%M')}] {msg}"
+    print(txt)
+    open("laporan_mingguan.txt", "a", encoding="utf-8").write(txt + "\n")
 
-def get_gold_symbol():
-    for _ in range(3):
-        try:
-            mk = ex.load_markets()
-            for g in ["XAUT/USDT:USDT", "PAXG/USDT:USDT", "GOLD/USDT:USDT"]:
-                if g in mk and mk[g].get('active', True): return g
-        except Exception: time.sleep(3)
-    return "XAUT/USDT:USDT"
-
-def calc_indicators(df):
-    sma20, std20 = df['close'].rolling(20).mean(), df['close'].rolling(20).std()
-    df['bb_up'], df['bb_lo'] = sma20 + (2 * std20), sma20 - (2 * std20)
-    df['avol'] = df['volume'].rolling(20).mean()
-    d = df['close'].diff()
-    g, l = (d.where(d > 0, 0)).rolling(14).mean(), (-d.where(d < 0, 0)).rolling(14).mean().replace(0, np.nan)
-    df['rsi'] = (100 - (100 / (1 + (g / l)))).fillna(50)
-    tr = pd.concat([df['high']-df['low'], np.abs(df['high']-df['close'].shift()), np.abs(df['low']-df['close'].shift())], axis=1).max(axis=1)
-    df['atr'] = tr.rolling(14).mean()
+def get_df(sym, tf):
+    df = pd.DataFrame(ex.fetch_ohlcv(sym, tf, limit=100), columns=['ts','o','h','l','c','v'])
+    for p in:
+        d = df['c'].diff()
+        df[f'r{p}'] = 100 - (100 / (1 + d.where(d>0,0).ewm(alpha=1/p).mean() / (-d.where(d<0,0)).ewm(alpha=1/p).mean().replace(0, np.nan)))
+    tr = pd.concat([df['h']-df['l'], (df['h']-df['c'].shift()).abs(), (df['l']-df['c'].shift()).abs()], axis=1).max(axis=1)
+    df['atr'] = tr.ewm(alpha=1/14).mean()
+    up, dn = df['h'].diff(), -df['l'].diff()
+    pdi = 100 * (pd.Series(np.where((up>dn)&(up>0), up, 0)).ewm(alpha=1/14).mean() / df['atr'])
+    mdi = 100 * (pd.Series(np.where((dn>up)&(dn>0), dn, 0)).ewm(alpha=1/14).mean() / df['atr'])
+    df['adx'] = (100 * (pdi - mdi).abs() / (pdi + mdi).replace(0, np.nan)).ewm(alpha=1/14).mean().fillna(0)
     return df
 
-def get_active_positions(syms):
-    pos_map = {}
-    for p in ex.fetch_positions(syms):
-        c = float(p.get('contracts', 0))
-        if c > 0: pos_map[p['symbol']] = (p['side'], c, float(p.get('entryPrice', 0)), int(p.get('timestamp') or p.get('updateTime') or 0))
-    return pos_map
+def set_sl(sym, side, qty, pr):
+    try: ex.cancel_all_orders(sym)
+    except: pass
+    sp = float(ex.price_to_precision(sym, pr))
+    ex.create_order(sym, 'STOP_MARKET', 'sell' if side=='long' else 'buy', qty, None, {'stopPrice': sp, 'positionSide': side.upper()})
+    return sp
 
-def get_entry_ts(sym, fb):
-    try:
-        t = ex.fetch_my_trades(sym, limit=5)
-        if t: return int(t[-1]['timestamp'])
-    except Exception: pass
-    return fb if fb > 0 else int(time.time() * 1000)
+def run():
+    pos_list = [p for p in ex.fetch_positions(list(CFG.keys())) if float(p.get('contracts', 0)) > 0]
+    bal = ex.fetch_balance()['USDT']
+    free, total = float(bal['free']), float(bal['total'])
 
-def log_last_closed_trade(sym, bal_usdt):
-    try:
-        trades = ex.fetch_my_trades(sym, limit=3)
-        sudah = open("laporan_mingguan.txt").read() if os.path.exists("laporan_mingguan.txt") else ""
-        for t in trades:
-            tid = str(t.get('id') or t.get('timestamp'))
-            info = t.get('info', {})
-            pnl = float(info.get('realisedPnl') or info.get('realizedPnl') or info.get('profit') or 0)
-            if pnl != 0 and tid not in sudah:
-                catat_log(f"TUTUP SERVER [{sym}] | ID:{tid} | Arah:{t['side'].upper()} | Hrg:{t['price']} | PnL:{pnl:+.4f} USDT | Saldo:{bal_usdt:.2f} USDT")
-                sudah += tid
-    except Exception: pass
+    # 1. KELOLA POSISI AKTIF (Termasuk melindungi order manual BTC Anda)
+    if pos_list:
+        p = pos_list[0]
+        sym, side, qty, entry = p['symbol'], p['side'], float(p['contracts']), float(p['entryPrice'])
+        lev, hsl, tr_st, pyr_tr, atr_m, _ = CFG[sym]
+        df = get_df(sym, "15m")
+        live, atr = float(df.iloc[-1]['c']), float(df.iloc[-2]['atr'])
+        pct = ((live - entry)/entry if side=='long' else (entry - live)/entry)
+        
+        # Tambah muatan (Pyramiding) jika profit tembus target & belum pernah pyramid
+        if pct >= pyr_tr and (qty * entry) < (total * lev * 0.45) and (free * 0.25 * lev) >= 11:
+            aqty = float(ex.amount_to_precision(sym, (free * 0.25 * lev) / live))
+            ex.create_order(sym, 'market', 'buy' if side=='long' else 'sell', aqty, None, {'positionSide': side.upper()})
+            qty += aqty
+            be = set_sl(sym, side, qty, entry * (1.004 if side=='long' else 0.996))
+            log(f"PYRAMID {side.upper()} {sym} +{aqty} @ {live} | SL->BE:{be}")
 
-def clear_all_stops(sym):
-    for p in [{}, {'type': 'STOP_MARKET'}, {'stop': True}]:
-        try: ex.cancel_all_orders(sym, params=p)
-        except Exception: pass
-    try:
-        for o in ex.fetch_open_orders(sym, params={'stop': True}):
-            try: ex.cancel_order(o['id'], sym, params={'stop': True})
-            except Exception: pass
-    except Exception: pass
+        # Kawal tren besar (Trailing Stop lebar tanpa batas TP)
+        if pct >= tr_st:
+            tr = max(live - atr*atr_m, entry*1.005) if side=='long' else min(live + atr*atr_m, entry*0.995)
+            set_sl(sym, side, qty, tr)
+            log(f"TRAIL {side.upper()} {sym} | Profit:{pct*100:+.2f}% | SL:{tr}")
+        return
 
-def place_stop(sym, side, qty, stop_price):
-    for i in range(3):
-        try:
-            clear_all_stops(sym); time.sleep(1)
-            sp = float(ex.price_to_precision(sym, stop_price))
-            ex.create_order(sym, 'STOP_MARKET', 'sell' if side == 'long' else 'buy', qty, None, {'stopPrice': sp, 'positionSide': side.upper()})
-            return sp
-        except Exception as e:
-            if i < 2: time.sleep(2)
-            else: print(f"SL Err {sym}:", e)
-    return stop_price
+    # 2. CARI TREN BARU (Jika tidak ada posisi sama sekali)
+    for sym, (lev, hsl, _, _, _, adx_min) in CFG.items():
+        try: ex.set_leverage(lev, sym, params={"side": "LONG"}); ex.set_leverage(lev, sym, params={"side": "SHORT"})
+        except: pass
+        df15, df1h = get_df(sym, "15m"), get_df(sym, "1h")
+        adx, live = float(df15.iloc[-2]['adx']), float(df15.iloc[-1]['c'])
+        print(f"[SCAN] {sym} | Hrg:{live} | ADX:{adx:.1f}")
+        if adx < adx_min or not ai: continue
 
-def close_position(sym, side, qty):
-    for i in range(3):
-        try:
-            clear_all_stops(sym); time.sleep(1)
-            if side == 'long': ex.create_market_sell_order(sym, qty, params={"positionSide": "LONG"})
-            else: ex.create_market_buy_order(sym, qty, params={"positionSide": "SHORT"})
+        prompt = f"Whale Quant Trader {sym}. 15m closed:{df15.iloc[:-1].tail(8)[['o','h','l','c','v','r6','r12','adx']].round(6).to_dict('records')} | 1h closed:{df1h.iloc[:-1].tail(3)[['c','v','r6','adx']].round(6).to_dict('records')}. Cari awal tren besar/reversal valid anti-whipsaw. Balas JSON: {{\"d\":\"LONG\"/\"SHORT\"/\"WAIT\",\"r\":\"alasan singkat\"}}"
+        res = json.loads(ai.models.generate_content(model="gemini-2.5-flash", contents=prompt, config=types.GenerateContentConfig(response_mime_type="application/json", temperature=0.1)).text)
+        dec = res.get("d", "WAIT").upper()
+        print(f" -> AI {sym}: {dec} ({res.get('r')})")
+
+        if dec in ["LONG", "SHORT"] and (free * 0.35 * lev) >= 11:
+            qty = float(ex.amount_to_precision(sym, (free * 0.35 * lev) / live))
+            ex.create_order(sym, 'market', 'buy' if dec=='LONG' else 'sell', qty, None, {'positionSide': dec})
+            sl = set_sl(sym, dec.lower(), qty, live * (1 - hsl if dec=='LONG' else 1 + hsl))
+            log(f"ENTRY {dec} {sym} Qty:{qty} @ {live} | SL:{sl} | {res.get('r')}")
             return
-        except Exception as e:
-            if i < 2: time.sleep(2)
-            else: print(f"Close Err {sym}:", e)
-
-def run_once():
-    gold, btc = get_gold_symbol(), "BTC/USDT:USDT"
-    syms, configs = [gold, btc], [(gold, "15m"), (btc, "1h")]
-    is_weekend = datetime.now(timezone.utc).weekday() >= 5
-    for s in syms:
-        try: ex.set_leverage(LEV, s, params={"side": "LONG"}); ex.set_leverage(LEV, s, params={"side": "SHORT"}); time.sleep(0.5)
-        except Exception: pass
-
-    pos_map = get_active_positions(syms)
-    free_usdt = float(ex.fetch_balance()['USDT']['free'])
-    if not os.path.exists("laporan_mingguan.txt"): catat_log(f"MULAI PENCATATAN MINGGUAN | Saldo Awal: {free_usdt:.2f} USDT")
-
-    for sym, tf_exec in configs:
-        try:
-            df = calc_indicators(pd.DataFrame(fetch_ohlcv_safe(sym, tf_exec, 250), columns=['ts', 'open', 'high', 'low', 'close', 'volume']))
-            c, prev, live = df.iloc[-2], df.iloc[-3], df.iloc[-1]
-            pr, atr, rsi = c['close'], c['atr'], c['rsi']
-            live_pr = live['close']
-            bull, bear = c['close'] > c['open'], c['close'] < c['open']
-            vol_ok = c['volume'] >= (c['avol'] * VOL_MULT)
-            prev_mid = (prev['open'] + prev['close']) / 2
-            ext_lo = (prev['rsi'] < 32) or (prev['low'] <= prev['bb_lo'])
-            ext_hi = (prev['rsi'] > 68) or (prev['high'] >= prev['bb_up'])
-            rev_long = ext_lo and (prev['close'] < prev['open']) and bull and (pr > prev_mid) and (rsi > prev['rsi'])
-            rev_short = ext_hi and (prev['close'] > prev['open']) and bear and (pr < prev_mid) and (rsi < prev['rsi'])
-            wk_tag = " [WEEKEND-LOCK]" if (sym == gold and is_weekend) else ""
-            print(f"[REV] {sym}{wk_tag} ({tf_exec}) | Hrg:{live_pr} | RSI:{prev['rsi']:.1f}->{rsi:.1f} | ExtLo:{ext_lo} | ExtHi:{ext_hi} | Pos:{pos_map[sym] if sym in pos_map else 'None'}")
-
-            if sym in pos_map:
-                side, qty, entry, ts = pos_map[sym]
-                ets = get_entry_ts(sym, ts)
-                se = df[df['ts'] >= ets]
-                if side == 'long':
-                    hi = max(entry, live_pr, se['high'].max() if not se.empty else entry)
-                    gain_pct, cur_pct = (hi - entry) / entry, ((live_pr - entry) / entry) * 100
-                    if gain_pct >= LOCK_PCT:
-                        tr = max(hi - (atr * TRAIL_ATR), entry + ((hi - entry) * 0.50)) if gain_pct >= 0.010 else entry * (1 + FLOOR_PCT)
-                        if live_pr < tr:
-                            close_position(sym, 'long', qty); time.sleep(1)
-                            catat_log(f"KELUAR PROFIT [{sym}] LONG | Entry:{entry} -> Exit:{live_pr} | Profit Hrg:{cur_pct:+.2f}% | Saldo:{float(ex.fetch_balance()['USDT']['free']):.2f} USDT"); return
-                        if tr < live_pr * 0.999: place_stop(sym, 'long', qty, tr)
-                elif side == 'short':
-                    lo = min(entry, live_pr, se['low'].min() if not se.empty else entry)
-                    gain_pct, cur_pct = (entry - lo) / entry, ((entry - live_pr) / entry) * 100
-                    if gain_pct >= LOCK_PCT:
-                        tr = min(lo + (atr * TRAIL_ATR), entry - ((entry - lo) * 0.50)) if gain_pct >= 0.010 else entry * (1 - FLOOR_PCT)
-                        if live_pr > tr:
-                            close_position(sym, 'short', qty); time.sleep(1)
-                            catat_log(f"KELUAR PROFIT [{sym}] SHORT | Entry:{entry} -> Exit:{live_pr} | Profit Hrg:{cur_pct:+.2f}% | Saldo:{float(ex.fetch_balance()['USDT']['free']):.2f} USDT"); return
-                        if tr > live_pr * 1.001: place_stop(sym, 'short', qty, tr)
-            elif not pos_map:
-                log_last_closed_trade(sym, free_usdt)
-                if sym == gold and is_weekend: continue
-                if vol_ok:
-                    notional = free_usdt * SLOT_PCT * LEV
-                    qty = 0 if notional < 11 else float(ex.amount_to_precision(sym, notional / live_pr))
-                    if qty > 0:
-                        if rev_long:
-                            ex.create_market_buy_order(sym, qty, params={"positionSide": "LONG"})
-                            sp = place_stop(sym, 'long', qty, live_pr * (1 - HSL_PCT))
-                            catat_log(f"MASUK REVERSAL [{sym}] LONG | Hrg:{live_pr} | Qty:{qty} | Modal:{free_usdt*SLOT_PCT:.2f} USDT (2x) | SL Awal:{sp}"); return
-                        elif rev_short:
-                            ex.create_market_sell_order(sym, qty, params={"positionSide": "SHORT"})
-                            sp = place_stop(sym, 'short', qty, live_pr * (1 + HSL_PCT))
-                            catat_log(f"MASUK REVERSAL [{sym}] SHORT | Hrg:{live_pr} | Qty:{qty} | Modal:{free_usdt*SLOT_PCT:.2f} USDT (2x) | SL Awal:{sp}"); return
-        except Exception as e: print(f"Err {sym}:", e)
-        time.sleep(2)
 
 if __name__ == "__main__":
-    run_once()
+    run()
