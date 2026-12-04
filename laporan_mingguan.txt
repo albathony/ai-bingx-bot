@@ -8,3 +8,4 @@
 [2026-12-02 21:01 WIB (Wed)] MASUK REVERSAL [XAUT/USDT:USDT] SHORT | Hrg:3652.97 | Qty:0.006635 | Modal:12.12 USDT (2x) | SL Awal:3707.76
 [2026-12-03 08:15 WIB (Thu)] MASUK REVERSAL [XAUT/USDT:USDT] LONG | Hrg:3635.1 | Qty:0.006671 | Modal:12.13 USDT (2x) | SL Awal:3580.57
 [04/12 19:01 WIB] AI CLOSE LONG BTC/USDT:USDT @ 51121.1 (-9.05%) | PnL sudah mencapai -9.05% mendekati batas risiko maksimal, harga mendekati level psikologis $50K dengan sentimen berita negatif terkait kuantum dan aksi jual institusional (Metaplanet), tren chart menunjukkan tekanan jual.
+[04/12 19:42 WIB] AI ENTRY LONG BTC/USDT:USDT Qty:0.0006 @ 52292.3 | SL:50950.0 | Sentimen berita positif dengan Bitcoin menembus $50K dan katalis pengembang, didukung momentum teknikal kuat pada candle 5m/15m dengan volume tinggi yang menembus level resisten, memberikan potensi Risk:Reward yang sangat baik.
