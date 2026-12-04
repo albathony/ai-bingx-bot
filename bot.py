@@ -24,7 +24,7 @@ def log(msg):
         f.write(txt + "\n")
 
 def get_df(sym, tf):
-    df = pd.DataFrame(ex.fetch_ohlcv(sym, tf, limit=50), columns=['ts', 'o', 'h', 'l', 'c', 'v'])
+    df = pd.DataFrame(ex.fetch_ohlcv(sym, tf, limit=40), columns=['ts', 'o', 'h', 'l', 'c', 'v'])
     for p in (6, 12, 24):
         d = df['c'].diff()
         df[f'r{p}'] = 100 - (100 / (1 + d.where(d > 0, 0).ewm(alpha=1/p).mean() / (-d.where(d < 0, 0)).ewm(alpha=1/p).mean().replace(0, np.nan)))
@@ -76,23 +76,26 @@ def run():
     bal = ex.fetch_balance()['USDT']
     free, total = float(bal['free']), float(bal['total'])
 
-    # 1. KENDALI PENUH AI SAAT POSISI AKTIF (Berita RSS + Chart Live + Anti-Fee)
+    # 1. KENDALI PENUH AI SAAT POSISI AKTIF (Kompas 1h & 2h + Eksekusi 5m & 15m + Anti-Fee)
     if pos_list:
         p = pos_list[0]
         sym, side, qty, entry = p['symbol'], p['side'], float(p['contracts']), float(p['entryPrice'])
         lev = SYMS[sym]
         df5, df15 = get_df(sym, "5m"), get_df(sym, "15m")
+        df1h, df2h = get_df(sym, "1h"), get_df(sym, "2h")
         live = float(df5.iloc[-1]['c'])
         pnl_pct = ((live - entry) / entry if side == 'long' else (entry - live) / entry) * 100
 
         prompt = (
-            f"Kamu manajer trading LIVE otonom {sym} (Leverage {lev}x). Analisa berita terbaru di atas beserta grafik! "
-            f"ATURAN FEE BINGX: Total taker fee buka+tutup adalah 0.10% dari harga (setara {0.10*lev:.2f}% ROI margin). "
-            f"Posisi aktif: {side.upper()} | Entry: {entry} | Harga Live: {live} | PnL Harga Kotor: {pnl_pct:+.2f}% (PnL Bersih setelah fee: {pnl_pct - 0.10:+.2f}%). "
-            f"8 Candle 5m terakhir: {df5.tail(8)[['o', 'h', 'l', 'c', 'v', 'r6', 'r12']].round(6).to_dict('records')} | "
-            f"5 Candle 15m terakhir: {df15.tail(5)[['o', 'h', 'l', 'c', 'v', 'r6', 'r12', 'r24']].round(6).to_dict('records')}. "
-            f"Putuskan tindakan LIVE: HOLD (biarkan profit lari di atas +0.50% harga atau tunggu pemulihan), ADD (profit kotor > 1.8% & volume kuat), atau CLOSE (potong rugi/cut loss karena bahaya/berita buruk, ATAU ambil untung HANYA jika PnL harga kotor minimal >= +0.45% agar tidak buntung di fee). "
-            f'Balas HANYA JSON murni: {{"act":"HOLD"/"ADD"/"CLOSE", "sl": angka_sl_baru_atau_0, "r":"alasan singkat"}}'
+            f"Kamu Whale Quant Trader otonom {sym} (Leverage {lev}x). Gunakan 1h & 2h sebagai kompas tren besar agar TIDAK panik oleh koreksi kecil 5m! "
+            f"ATURAN FEE BINGX: Total fee buka+tutup 0.10% harga (setara {0.10*lev:.2f}% ROI margin). "
+            f"Posisi: {side.upper()} | Entry: {entry} | Live: {live} | PnL Kotor: {pnl_pct:+.2f}% (Bersih: {pnl_pct - 0.10:+.2f}%). "
+            f"5m (6 candle): {df5.tail(6)[['o','h','l','c','v','r6','r12']].round(6).to_dict('records')} | "
+            f"15m (4 candle): {df15.tail(4)[['o','h','l','c','v','r6','r12']].round(6).to_dict('records')} | "
+            f"1h (4 candle): {df1h.tail(4)[['o','h','l','c','v','r6','r12','r24']].round(6).to_dict('records')} | "
+            f"2h (3 candle): {df2h.tail(3)[['o','h','l','c','v','r6','r12']].round(6).to_dict('records')}. "
+            f"Putuskan: HOLD (tren besar 1h/2h masih sehat, biarkan profit lari jauh!), ADD (profit kotor > 1.8% & tren 1h/2h sangat kuat), atau CLOSE (tren besar 1h/2h patah / bahaya berita / cut loss, ATAU ambil untung besar HANYA jika PnL kotor >= +0.60% & tren mulai jenuh). "
+            f'Balas JSON murni: {{"act":"HOLD"/"ADD"/"CLOSE", "sl": angka_sl_baru_atau_0, "r":"alasan singkat"}}'
         )
         dec = tanya_ai_dengan_berita(prompt)
         act, n_sl, rsn = dec.get("act", "HOLD").upper(), float(dec.get("sl", 0)), dec.get("r", "-")
@@ -115,7 +118,7 @@ def run():
             set_sl(sym, side, qty, n_sl)
         return
 
-    # 2. KENDALI PENUH AI MENCARI PELUANG ENTRY LIVE + BERITA RSS + ANTI-FEE
+    # 2. KENDALI PENUH AI MENCARI TREN BESAR (Multi-Timeframe 5m, 15m, 1h, 2h)
     for sym, lev in SYMS.items():
         try:
             ex.set_leverage(lev, sym, params={"side": "LONG"})
@@ -123,22 +126,27 @@ def run():
         except Exception:
             pass
         df5, df15 = get_df(sym, "5m"), get_df(sym, "15m")
+        df1h, df2h = get_df(sym, "1h"), get_df(sym, "2h")
         live = float(df5.iloc[-1]['c'])
         r6_5m = float(df5.iloc[-1]['r6'])
+        r6_1h = float(df1h.iloc[-1]['r6'])
 
-        if 40 <= r6_5m <= 60:
-            print(f"[SKIP-NETRAL] {sym} @ {live} | RSI6(5m):{r6_5m:.1f}")
+        # Panggil AI jika 5m ekstrem (<40 atau >60) ATAU tren besar 1h sedang kuat (<35 atau >62)
+        if (40 <= r6_5m <= 60) and (35 <= r6_1h <= 62):
+            print(f"[SKIP-NETRAL] {sym} @ {live} | RSI6(5m):{r6_5m:.1f} | RSI6(1h):{r6_1h:.1f}")
             continue
 
         prompt = (
-            f"Kamu manajer trading LIVE otonom {sym} (Leverage {lev}x). Analisa berita terbaru di atas beserta grafik! "
-            f"ATURAN FEE BINGX: Total fee buka+tutup adalah 0.10% dari harga, sehingga target profit minimal harus > +0.50% agar menang jauh di atas biaya komisi. "
+            f"Kamu Whale Quant Trader otonom {sym} (Leverage {lev}x). Analisa berita terbaru + Multi-Timeframe (5m, 15m, 1h, 2h)! "
+            f"ATURAN FEE BINGX: Total fee 0.10% harga. Cari gelombang tren besar dari 1h & 2h, lalu pakai 5m & 15m untuk timing entry presisi! "
             f"Harga Live: {live}. "
-            f"8 Candle 5m terakhir: {df5.tail(8)[['o', 'h', 'l', 'c', 'v', 'r6', 'r12']].round(6).to_dict('records')} | "
-            f"5 Candle 15m terakhir: {df15.tail(5)[['o', 'h', 'l', 'c', 'v', 'r6', 'r12', 'r24']].round(6).to_dict('records')}. "
-            f"Gabungkan berita terkini + teknikal! Pilih LONG atau SHORT HANYA jika katalis berita & teknikal searah dengan potensi profit bersih minimal > +0.50% dan Risk:Reward >= 1:2.5. Jika ragu, pilih WAIT. "
+            f"5m (6 candle): {df5.tail(6)[['o','h','l','c','v','r6','r12']].round(6).to_dict('records')} | "
+            f"15m (4 candle): {df15.tail(4)[['o','h','l','c','v','r6','r12']].round(6).to_dict('records')} | "
+            f"1h (4 candle): {df1h.tail(4)[['o','h','l','c','v','r6','r12','r24']].round(6).to_dict('records')} | "
+            f"2h (3 candle): {df2h.tail(3)[['o','h','l','c','v','r6','r12']].round(6).to_dict('records')}. "
+            f"Pilih LONG atau SHORT HANYA jika arah 1h & 2h mendukung potensi tren besar (> +0.80% harga, Risk:Reward >= 1:3) dan bebas whipsaw. Jika ragu, pilih WAIT. "
             f"Wajib tentukan Stop Loss (sl) maksimal 3.5% dari harga live. "
-            f'Balas HANYA JSON murni: {{"act":"LONG"/"SHORT"/"WAIT", "sl": angka_sl, "r":"alasan singkat"}}'
+            f'Balas JSON murni: {{"act":"LONG"/"SHORT"/"WAIT", "sl": angka_sl, "r":"alasan singkat"}}'
         )
         dec = tanya_ai_dengan_berita(prompt)
         act, sl_ai, rsn = dec.get("act", "WAIT").upper(), float(dec.get("sl", 0)), dec.get("r", "-")
