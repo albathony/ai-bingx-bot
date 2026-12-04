@@ -19,3 +19,4 @@
 [05/12 01:26 WIB] AI CLOSE SHORT BTC/USDT:USDT @ 49956.5 (+1.14%) | PnL kotor sudah +1.14% (> +0.60%) dan candle 5m/15m menunjukkan pemantulan dari support 49336, saatnya ambil untung bersih.
 [05/12 01:36 WIB] AI ENTRY SHORT BTC/USDT:USDT Qty:0.0007 @ 49645.7 | SL:50950.0 | Tren 1h dan 2h bearish kuat dengan penurunan beruntun dan volume tinggi, mengonfirmasi tekanan jual dominan. Entry SHORT di 49645.7 dengan SL aman di atas resistance minor, rasio RR > 1:3 tercapai.
 [05/12 01:51 WIB] AI ENTRY SHORT BTC/USDT:USDT Qty:0.0007 @ 49701.2 | SL:51400.0 | Tren 1h dan 2h secara konsisten bearish kuat dengan tekanan jual masif, harga menembus level psikologis di bawah 50k, timing 5m/15m menunjukkan kelanjutan tren turun setelah koreksi kecil.
+[05/12 03:41 WIB] AI ADD SHORT BTC/USDT:USDT +0.0003 @ 48462.7 | SL:49000.0 | Tren besar 1h dan 2h masih bearish kuat, profit kotor di atas 1.8%, saatnya akumulasi tambah posisi SHORT untuk memaksimalkan keuntungan.
