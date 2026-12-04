@@ -43,19 +43,24 @@ def ambil_berita_terbaru():
 def tanya_ai_dengan_berita(prompt):
     berita = ambil_berita_terbaru()
     prompt_lengkap = f"BERITA KRIPTO TERBARU SAAT INI: {berita}\n\n{prompt}"
-    res = ai.models.generate_content(
-        model="gemini-3.5-flash-lite",
-        contents=prompt_lengkap,
-        config=types.GenerateContentConfig(
-            response_mime_type="application/json",
-            temperature=0.1
-        )
-    )
-    teks = res.text.strip()
-    match = re.search(r'\{.*\}', teks, re.DOTALL)
-    if match:
-        return json.loads(match.group(0))
-    return {"act": "WAIT", "sl": 0, "r": "Format JSON tidak terbaca"}
+    for model_name in ("gemini-3.5-flash-lite", "gemini-3.6-flash"):
+        try:
+            res = ai.models.generate_content(
+                model=model_name,
+                contents=prompt_lengkap,
+                config=types.GenerateContentConfig(
+                    response_mime_type="application/json",
+                    temperature=0.1
+                )
+            )
+            teks = res.text.strip()
+            match = re.search(r'\{.*\}', teks, re.DOTALL)
+            if match:
+                return json.loads(match.group(0))
+        except Exception as e:
+            print(f"Model {model_name} sibuk ({e}), mencoba cadangan...")
+            time.sleep(2)
+    return {"act": "WAIT", "sl": 0, "r": "Semua server AI sedang padat sementara"}
 
 def set_sl(sym, side, qty, pr):
     try:
