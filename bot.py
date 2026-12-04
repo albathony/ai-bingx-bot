@@ -10,6 +10,7 @@ ex = ccxt.bingx({
     'apiKey': os.environ.get("BINGX_API_KEY"),
     'secret': os.environ.get("BINGX_SECRET_KEY"),
     'enableRateLimit': True,
+    'rateLimit': 1500
     'options': {'defaultType': 'swap'}
 })
 ai = genai.Client(api_key=os.environ.get("GEMINI_API_KEY"))
