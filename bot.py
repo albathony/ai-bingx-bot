@@ -32,7 +32,7 @@ def get_df(sym, tf):
 
 def ambil_berita_terbaru():
     try:
-        req = urllib.request.Request("https://cointelegraph.com/rss", headers={'User-Agent': 'Mozilla/5.0'})
+        req = urllib.request.Request("https://cointelegraph.com", headers={'User-Agent': 'Mozilla/5.0'})
         xml_data = urllib.request.urlopen(req, timeout=5).read()
         root = ET.fromstring(xml_data)
         judul = [item.find('title').text for item in root.findall('.//item')[:5]]
@@ -76,7 +76,7 @@ def run():
     bal = ex.fetch_balance()['USDT']
     free, total = float(bal['free']), float(bal['total'])
 
-    # 1. KENDALI PENUH AI SAAT POSISI AKTIF (Berita RSS Gratis + Chart Live)
+    # 1. KENDALI PENUH AI SAAT POSISI AKTIF (Berita RSS + Chart Live + Anti-Fee)
     if pos_list:
         p = pos_list[0]
         sym, side, qty, entry = p['symbol'], p['side'], float(p['contracts']), float(p['entryPrice'])
@@ -86,11 +86,12 @@ def run():
         pnl_pct = ((live - entry) / entry if side == 'long' else (entry - live) / entry) * 100
 
         prompt = (
-            f"Kamu manajer trading LIVE otonom {sym}. Analisa berita terbaru di atas beserta grafik! "
-            f"Posisi aktif: {side.upper()} | Entry: {entry} | Harga Live: {live} | PnL: {pnl_pct:+.2f}%. "
+            f"Kamu manajer trading LIVE otonom {sym} (Leverage {lev}x). Analisa berita terbaru di atas beserta grafik! "
+            f"ATURAN FEE BINGX: Total taker fee buka+tutup adalah 0.10% dari harga (setara {0.10*lev:.2f}% ROI margin). "
+            f"Posisi aktif: {side.upper()} | Entry: {entry} | Harga Live: {live} | PnL Harga Kotor: {pnl_pct:+.2f}% (PnL Bersih setelah fee: {pnl_pct - 0.10:+.2f}%). "
             f"8 Candle 5m terakhir: {df5.tail(8)[['o', 'h', 'l', 'c', 'v', 'r6', 'r12']].round(6).to_dict('records')} | "
             f"5 Candle 15m terakhir: {df15.tail(5)[['o', 'h', 'l', 'c', 'v', 'r6', 'r12', 'r24']].round(6).to_dict('records')}. "
-            f"Putuskan tindakan LIVE: HOLD (tren & berita mendukung), ADD (profit > 1.8%, volume tinggi, sentimen kuat), atau CLOSE (muncul berita buruk/pembalikan arah/batas rugi). "
+            f"Putuskan tindakan LIVE: HOLD (biarkan profit lari di atas +0.50% harga atau tunggu pemulihan), ADD (profit kotor > 1.8% & volume kuat), atau CLOSE (potong rugi/cut loss karena bahaya/berita buruk, ATAU ambil untung HANYA jika PnL harga kotor minimal >= +0.45% agar tidak buntung di fee). "
             f'Balas HANYA JSON murni: {{"act":"HOLD"/"ADD"/"CLOSE", "sl": angka_sl_baru_atau_0, "r":"alasan singkat"}}'
         )
         dec = tanya_ai_dengan_berita(prompt)
@@ -114,7 +115,7 @@ def run():
             set_sl(sym, side, qty, n_sl)
         return
 
-    # 2. KENDALI PENUH AI MENCARI PELUANG ENTRY LIVE + BERITA RSS GRATIS
+    # 2. KENDALI PENUH AI MENCARI PELUANG ENTRY LIVE + BERITA RSS + ANTI-FEE
     for sym, lev in SYMS.items():
         try:
             ex.set_leverage(lev, sym, params={"side": "LONG"})
@@ -130,11 +131,12 @@ def run():
             continue
 
         prompt = (
-            f"Kamu manajer trading LIVE otonom {sym}. Analisa berita terbaru di atas beserta grafik! "
+            f"Kamu manajer trading LIVE otonom {sym} (Leverage {lev}x). Analisa berita terbaru di atas beserta grafik! "
+            f"ATURAN FEE BINGX: Total fee buka+tutup adalah 0.10% dari harga, sehingga target profit minimal harus > +0.50% agar menang jauh di atas biaya komisi. "
             f"Harga Live: {live}. "
             f"8 Candle 5m terakhir: {df5.tail(8)[['o', 'h', 'l', 'c', 'v', 'r6', 'r12']].round(6).to_dict('records')} | "
             f"5 Candle 15m terakhir: {df15.tail(5)[['o', 'h', 'l', 'c', 'v', 'r6', 'r12', 'r24']].round(6).to_dict('records')}. "
-            f"Gabungkan berita terkini + teknikal! Pilih LONG atau SHORT HANYA jika katalis berita & teknikal searah dengan Risk:Reward >= 1:2.5. Jika ragu, pilih WAIT. "
+            f"Gabungkan berita terkini + teknikal! Pilih LONG atau SHORT HANYA jika katalis berita & teknikal searah dengan potensi profit bersih minimal > +0.50% dan Risk:Reward >= 1:2.5. Jika ragu, pilih WAIT. "
             f"Wajib tentukan Stop Loss (sl) maksimal 3.5% dari harga live. "
             f'Balas HANYA JSON murni: {{"act":"LONG"/"SHORT"/"WAIT", "sl": angka_sl, "r":"alasan singkat"}}'
         )
