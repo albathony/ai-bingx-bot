@@ -1,4 +1,5 @@
-import os, time, json, re, ccxt
+import os, time, json, re, ccxt, urllib.request
+import xml.etree.ElementTree as ET
 import pandas as pd
 import numpy as np
 from datetime import datetime, timezone, timedelta
@@ -29,12 +30,24 @@ def get_df(sym, tf):
         df[f'r{p}'] = 100 - (100 / (1 + d.where(d > 0, 0).ewm(alpha=1/p).mean() / (-d.where(d < 0, 0)).ewm(alpha=1/p).mean().replace(0, np.nan)))
     return df
 
+def ambil_berita_terbaru():
+    try:
+        req = urllib.request.Request("https://cointelegraph.com/rss", headers={'User-Agent': 'Mozilla/5.0'})
+        xml_data = urllib.request.urlopen(req, timeout=5).read()
+        root = ET.fromstring(xml_data)
+        judul = [item.find('title').text for item in root.findall('.//item')[:5]]
+        return " | ".join(judul)
+    except Exception:
+        return "Tidak ada berita baru diambil"
+
 def tanya_ai_dengan_berita(prompt):
+    berita = ambil_berita_terbaru()
+    prompt_lengkap = f"BERITA KRIPTO TERBARU SAAT INI: {berita}\n\n{prompt}"
     res = ai.models.generate_content(
         model="gemini-3.5-flash-lite",
-        contents=prompt,
+        contents=prompt_lengkap,
         config=types.GenerateContentConfig(
-            tools=[types.Tool(google_search=types.GoogleSearch())],
+            response_mime_type="application/json",
             temperature=0.1
         )
     )
@@ -63,7 +76,7 @@ def run():
     bal = ex.fetch_balance()['USDT']
     free, total = float(bal['free']), float(bal['total'])
 
-    # 1. KENDALI PENUH AI SAAT POSISI AKTIF (Berita Real-Time + Chart Live)
+    # 1. KENDALI PENUH AI SAAT POSISI AKTIF (Berita RSS Gratis + Chart Live)
     if pos_list:
         p = pos_list[0]
         sym, side, qty, entry = p['symbol'], p['side'], float(p['contracts']), float(p['entryPrice'])
@@ -73,7 +86,7 @@ def run():
         pnl_pct = ((live - entry) / entry if side == 'long' else (entry - live) / entry) * 100
 
         prompt = (
-            f"Kamu manajer trading LIVE otonom {sym}. Cari berita kripto dan makroekonomi AS terbaru hari ini di Google Search sebelum memutuskan! "
+            f"Kamu manajer trading LIVE otonom {sym}. Analisa berita terbaru di atas beserta grafik! "
             f"Posisi aktif: {side.upper()} | Entry: {entry} | Harga Live: {live} | PnL: {pnl_pct:+.2f}%. "
             f"8 Candle 5m terakhir: {df5.tail(8)[['o', 'h', 'l', 'c', 'v', 'r6', 'r12']].round(6).to_dict('records')} | "
             f"5 Candle 15m terakhir: {df15.tail(5)[['o', 'h', 'l', 'c', 'v', 'r6', 'r12', 'r24']].round(6).to_dict('records')}. "
@@ -101,7 +114,7 @@ def run():
             set_sl(sym, side, qty, n_sl)
         return
 
-    # 2. KENDALI PENUH AI MENCARI PELUANG ENTRY LIVE + BERITA REAL-TIME
+    # 2. KENDALI PENUH AI MENCARI PELUANG ENTRY LIVE + BERITA RSS GRATIS
     for sym, lev in SYMS.items():
         try:
             ex.set_leverage(lev, sym, params={"side": "LONG"})
@@ -117,7 +130,7 @@ def run():
             continue
 
         prompt = (
-            f"Kamu manajer trading LIVE otonom {sym}. Cari berita kripto dan makroekonomi AS terbaru hari ini di Google Search terlebih dahulu! "
+            f"Kamu manajer trading LIVE otonom {sym}. Analisa berita terbaru di atas beserta grafik! "
             f"Harga Live: {live}. "
             f"8 Candle 5m terakhir: {df5.tail(8)[['o', 'h', 'l', 'c', 'v', 'r6', 'r12']].round(6).to_dict('records')} | "
             f"5 Candle 15m terakhir: {df15.tail(5)[['o', 'h', 'l', 'c', 'v', 'r6', 'r12', 'r24']].round(6).to_dict('records')}. "
