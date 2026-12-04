@@ -30,3 +30,4 @@ jobs:
             git commit -m "Update laporan perdagangan" || exit 0
             git push
           fi
+
