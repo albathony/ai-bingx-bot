@@ -10,7 +10,6 @@ ex = ccxt.bingx({
     'apiKey': os.environ.get("BINGX_API_KEY"),
     'secret': os.environ.get("BINGX_SECRET_KEY"),
     'enableRateLimit': True,
-    'rateLimit': 1500,
     'options': {'defaultType': 'swap'}
 })
 ai = genai.Client(api_key=os.environ.get("GEMINI_API_KEY"))
@@ -137,7 +136,6 @@ def run():
         r6_5m = float(df5.iloc[-1]['r6'])
         r6_1h = float(df1h.iloc[-1]['r6'])
 
-        # Panggil AI jika 5m ekstrem (<40 atau >60) ATAU tren besar 1h sedang kuat (<35 atau >62)
         if (40 <= r6_5m <= 60) and (35 <= r6_1h <= 62):
             print(f"[SKIP-NETRAL] {sym} @ {live} | RSI6(5m):{r6_5m:.1f} | RSI6(1h):{r6_1h:.1f}")
             continue
@@ -166,4 +164,13 @@ def run():
             return
 
 if __name__ == "__main__":
-    run()
+    for percobaan in range(1, 6):
+        try:
+            run()
+            break
+        except Exception as e:
+            print(f"Server sibuk (percobaan {percobaan}/5): {e}")
+            if percobaan < 5:
+                time.sleep(4)
+            else:
+                raise e
