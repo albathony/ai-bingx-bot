@@ -53,3 +53,4 @@
 [06/12 00:25 WIB] SNIPER LONG BTC/USDT:USDT Qty:0.0009 @ 44265.1 | SL:43556.9 | Lonjakan volume masif pada TF kecil dan 1h/2h menembus resistance kuat menuju 44265.1. Struktur bullish kuat dengan higher high dan higher low terbentuk, didukung momentum RSI yang sehat.
 [06/12 00:30 WIB] AI PANEN/EXIT LONG BTC/USDT:USDT @ 44115.2 (ROI -0.41%) | Harga mulai melemah dari puncak (gagal mempertahankan 44600), RSI 5m & 15m menunjukkan penurunan momentum dan penolakan dari harga tertinggi 44819, saatnya ambil profit.
 [06/12 00:35 WIB] SNIPER LONG BTC/USDT:USDT Qty:0.0009 @ 44202.4 | SL:43848.8 | Lonjakan volume masif dan break resisten kuat pada timeframe 1h & 2h menunjukkan tren bullish yang solid, dengan 5m berkonsolidasi sehat untuk re-entry.
+[06/12 00:40 WIB] AI PANEN/EXIT LONG BTC/USDT:USDT @ 44479.6 (ROI +3.58%) | PnL sudah +0.72% (>+0.30%) dengan volume candle 5m terakhir sangat kecil (10.2), menunjukkan kelelahan tren di dekat resistance lokal.
