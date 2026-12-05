@@ -15,9 +15,10 @@ ex = ccxt.bingx({
 ai = genai.Client(api_key=os.environ.get("GEMINI_API_KEY"))
 WIB = timezone(timedelta(hours=7))
 
+# [Leverage, Min_SL_Pct, Max_SL_Pct, Trailing_Callback_Rate_Pct]
 CFG = {
-    "BTC/USDT:USDT":      [5, 0.018, 0.035],
-    "1000PEPE/USDT:USDT": [4, 0.028, 0.045]
+    "BTC/USDT:USDT":      [5, 0.018, 0.035, 0.55],
+    "1000PEPE/USDT:USDT": [4, 0.028, 0.045, 0.75]
 }
 
 def log(msg):
@@ -61,24 +62,26 @@ def tanya_ai(prompt):
             time.sleep(2)
     return {"act": "WAIT", "sl": 0, "r": "Server AI padat"}
 
-def get_active_sl(sym):
-    try:
-        orders = ex.fetch_open_orders(sym)
-        for o in orders:
-            sp = float(o.get('stopPrice') or o.get('info', {}).get('stopPrice') or 0)
-            if sp > 0:
-                return sp
-    except Exception:
-        pass
-    return 0.0
-
-def set_sl(sym, side, qty, pr):
+def pasang_pelindung_realtime(sym, side, qty, entry_pr, sl_pr, trail_pct):
+    """Memasang SL awal + Trailing Stop Real-Time langsung di server BingX (eksekusi 0.1 detik)."""
     try:
         ex.cancel_all_orders(sym)
     except Exception:
         pass
-    sp = float(ex.price_to_precision(sym, pr))
-    ex.create_order(sym, 'STOP_MARKET', 'sell' if side == 'long' else 'buy', qty, None, {'stopPrice': sp, 'positionSide': side.upper()})
+    close_side = 'sell' if side == 'long' else 'buy'
+    pos_side = side.upper()
+    sp = float(ex.price_to_precision(sym, sl_pr))
+    # 1. Stop Loss Pelindung Awal
+    ex.create_order(sym, 'STOP_MARKET', close_side, qty, None, {'stopPrice': sp, 'positionSide': pos_side})
+    # 2. Trailing Stop Server BingX (aktif otomatis begitu untung +0.40% harga / +2% ROI 5x)
+    act_pr = float(ex.price_to_precision(sym, entry_pr * (1.004 if side == 'long' else 0.996)))
+    try:
+        ex.create_order(
+            sym, 'TRAILING_STOP_MARKET', close_side, qty, None,
+            {'activationPrice': act_pr, 'priceRate': trail_pct, 'positionSide': pos_side}
+        )
+    except Exception as e:
+        print(f"Info Trailing Server: {e}")
     return sp
 
 def run():
@@ -86,41 +89,39 @@ def run():
     bal = ex.fetch_balance()['USDT']
     free, total = float(bal['free']), float(bal['total'])
 
-    # 1. KELOLA POSISI AKTIF (Kunci Profit +1.0% + Trailing 0.55% + Kompas 1h & 2h)
+    # 1. KELOLA POSISI AKTIF (Trailing Real-Time Server BingX + Kompas 1h & 2h)
     if pos_list:
         p = pos_list[0]
         sym, side, qty, entry = p['symbol'], p['side'], float(p['contracts']), float(p['entryPrice'])
-        lev, min_sl, _ = CFG[sym]
+        lev, min_sl, _, trail_pct = CFG[sym]
         df5, df15 = get_df(sym, "5m"), get_df(sym, "15m")
         df1h, df2h = get_df(sym, "1h"), get_df(sym, "2h")
         live = float(df5.iloc[-1]['c'])
         pnl_pct = ((live - entry) / entry if side == 'long' else (entry - live) / entry) * 100
-        cur_sl = get_active_sl(sym)
 
-        if pnl_pct >= 1.0:
-            if side == 'long':
-                target_sl = max(entry * 1.0055, live * (1 - 0.0055))
-                if target_sl > cur_sl:
-                    cur_sl = set_sl(sym, side, qty, target_sl)
-                    print(f"[LOCK-PROFIT] {sym} PnL {pnl_pct:+.2f}% -> SL dinaikkan ke {cur_sl}")
-            else:
-                target_sl = min(entry * 0.9945, live * (1 + 0.0055))
-                if cur_sl == 0 or target_sl < cur_sl:
-                    cur_sl = set_sl(sym, side, qty, target_sl)
-                    print(f"[LOCK-PROFIT] {sym} PnL {pnl_pct:+.2f}% -> SL diturunkan ke {cur_sl}")
+        # Pastikan Trailing Stop Real-Time selalu terpasang di server BingX (termasuk untuk posisi saat ini)
+        try:
+            open_ords = ex.fetch_open_orders(sym)
+            has_trail = any('TRAILING' in str(o.get('type', '')).upper() for o in open_ords)
+            if not has_trail:
+                sl_def = entry * (1 - min_sl) if side == 'long' else entry * (1 + min_sl)
+                pasang_pelindung_realtime(sym, side, qty, entry, sl_def, trail_pct)
+                print(f"[SYNC-TRAIL] Trailing Stop Real-Time {trail_pct}% dipasang ke server BingX untuk {sym}")
+        except Exception:
+            pass
 
         prompt = (
             f"Kamu Whale Trend Trader {sym} ({lev}x). Gunakan 1h & 2h sebagai kompas tren panjang! "
-            f"ATURAN FEE BINGX: Total fee 0.10%. Posisi sudah otomatis mengunci profit jika PnL >= +1.0% dengan trailing 0.55%. "
-            f"Posisi: {side.upper()} | Entry: {entry} | Live: {live} | PnL Harga: {pnl_pct:+.2f}% | SL Aktif: {cur_sl}. "
+            f"Server BingX sudah mengawal Trailing Stop real-time {trail_pct}% otomatis. "
+            f"Posisi: {side.upper()} | Entry: {entry} | Live: {live} | PnL Harga: {pnl_pct:+.2f}% (ROI {pnl_pct*lev:+.2f}%). "
             f"15m (4 candle): {df15.tail(4)[['o','h','l','c','v','r6','r12']].round(6).to_dict('records')} | "
             f"1h (4 candle): {df1h.tail(4)[['o','h','l','c','v','r6','r12','r24']].round(6).to_dict('records')} | "
             f"2h (3 candle): {df2h.tail(3)[['o','h','l','c','v','r6','r12']].round(6).to_dict('records')}. "
-            f"Putuskan: HOLD (biarkan trailing mengawal gelombang besar 1h/2h!), ADD (profit > +1.8% & momentum 1h/2h sangat kuat), atau CLOSE (HANYA jika profit >= +1.0% dan tren 1h/2h patah penuh, ATAU struktur 2h jebol parah). "
-            f'Balas JSON: {{"act":"HOLD"/"ADD"/"CLOSE", "sl": angka_sl_baru_atau_0, "r":"alasan singkat"}}'
+            f"Putuskan: HOLD (biarkan Trailing Server BingX mengawal gelombang besar!), ADD (profit > +1.8% & momentum 1h/2h sangat kuat), atau CLOSE (HANYA jika struktur besar 2h jebol parah/bahaya berita mendadak). "
+            f'Balas JSON: {{"act":"HOLD"/"ADD"/"CLOSE", "sl": 0, "r":"alasan singkat"}}'
         )
         dec = tanya_ai(prompt)
-        act, n_sl, rsn = dec.get("act", "HOLD").upper(), float(dec.get("sl", 0)), dec.get("r", "-")
+        act, rsn = dec.get("act", "HOLD").upper(), dec.get("r", "-")
         print(f"[AI-MANAGE] {sym} ({pnl_pct:+.2f}%) -> {act} | {rsn}")
 
         if act == "CLOSE":
@@ -132,16 +133,12 @@ def run():
             aqty = float(ex.amount_to_precision(sym, (free * 0.25 * lev) / live))
             ex.create_order(sym, 'market', 'buy' if side == 'long' else 'sell', aqty, None, {'positionSide': side.upper()})
             qty += aqty
-            sl_baru = n_sl if n_sl > 0 else (cur_sl if cur_sl > 0 else entry)
-            sl_set = set_sl(sym, side, qty, sl_baru)
-            log(f"AI ADD {side.upper()} {sym} +{aqty} @ {live} | SL:{sl_set} | {rsn}")
-        elif n_sl > 0 and pnl_pct < 1.0:
-            if (side == 'long' and n_sl < live * (1 - min_sl) and n_sl > cur_sl) or (side == 'short' and n_sl > live * (1 + min_sl) and (cur_sl == 0 or n_sl < cur_sl)):
-                set_sl(sym, side, qty, n_sl)
+            sl_set = pasang_pelindung_realtime(sym, side, qty, live, entry, trail_pct)
+            log(f"AI ADD {side.upper()} {sym} +{aqty} @ {live} | Trail:{trail_pct}% | {rsn}")
         return
 
-    # 2. CARI PELUANG TREN BESAR & RE-ENTRY LANJUTAN (TANPA COOLDOWN)
-    for sym, (lev, min_sl, max_sl) in CFG.items():
+    # 2. CARI PELUANG TREN BESAR & INSTANT RE-ENTRY (TANPA COOLDOWN)
+    for sym, (lev, min_sl, max_sl, trail_pct) in CFG.items():
         try:
             ex.set_leverage(lev, sym, params={"side": "LONG"})
             ex.set_leverage(lev, sym, params={"side": "SHORT"})
@@ -181,8 +178,8 @@ def run():
 
             qty = float(ex.amount_to_precision(sym, (free * 0.35 * lev) / live))
             ex.create_order(sym, 'market', 'buy' if act == 'LONG' else 'sell', qty, None, {'positionSide': act})
-            sp = set_sl(sym, act.lower(), qty, sl_final)
-            log(f"SNIPER {act} {sym} Qty:{qty} @ {live} | SL:{sp} | {rsn}")
+            sp = pasang_pelindung_realtime(sym, act.lower(), qty, live, sl_final, trail_pct)
+            log(f"SNIPER {act} {sym} Qty:{qty} @ {live} | SL:{sp} | Trail:{trail_pct}% | {rsn}")
             return
 
 if __name__ == "__main__":
