@@ -15,10 +15,10 @@ ex = ccxt.bingx({
 ai = genai.Client(api_key=os.environ.get("GEMINI_API_KEY"))
 WIB = timezone(timedelta(hours=7))
 
-# [Leverage, Min_SL_Pct, Max_SL_Pct] -> Napas lebar awal untuk BTC & 1000PEPE
+# [Leverage, Min_SL_Pct, Max_SL_Pct] -> Rentang presisi di bawah support / di atas resistance
 CFG = {
-    "BTC/USDT:USDT":      [5, 0.018, 0.035],
-    "1000PEPE/USDT:USDT": [4, 0.028, 0.045]
+    "BTC/USDT:USDT":      [5, 0.008, 0.016],
+    "1000PEPE/USDT:USDT": [4, 0.012, 0.022]
 }
 
 def log(msg):
@@ -86,17 +86,23 @@ def run():
     bal = ex.fetch_balance()['USDT']
     free, total = float(bal['free']), float(bal['total'])
 
-    # 1. LOGIKA KELUAR PINTAR (Kunci Profit >= +0.40% Harga / +2% ROI + AI Pembaca Kelelahan Tren)
+    # 1. KELOLA POSISI AKTIF (SL Struktur Presisi + Kunci Profit >= +0.40% Harga / +2% ROI)
     if pos_list:
         p = pos_list[0]
         sym, side, qty, entry = p['symbol'], p['side'], float(p['contracts']), float(p['entryPrice'])
-        lev, min_sl, _ = CFG[sym]
+        lev, min_sl, max_sl = CFG[sym]
         df5, df15 = get_df(sym, "5m"), get_df(sym, "15m")
         df1h, df2h = get_df(sym, "1h"), get_df(sym, "2h")
         live = float(df5.iloc[-1]['c'])
         pnl_pct = ((live - entry) / entry if side == 'long' else (entry - live) / entry) * 100
         roi_pct = pnl_pct * lev
         cur_sl = get_active_sl(sym)
+
+        # Pengawal Wajib & Koreksi SL Terlalu Jauh: Pastikan SL selalu berada di batas pembatalan struktur
+        if cur_sl == 0 or (side == 'long' and cur_sl < entry * (1 - max_sl)) or (side == 'short' and cur_sl > entry * (1 + max_sl)):
+            sl_wajib = entry * (1 - 0.012) if side == 'long' else entry * (1 + 0.012)
+            cur_sl = set_sl(sym, side, qty, sl_wajib)
+            print(f"[FIX-SL] SL dikoreksi ke titik pembatalan struktur: {cur_sl}")
 
         # Kunci profit bertingkat pakai STOP_MARKET murni sejak untung +0.40% harga (+2% ROI 5x)
         if pnl_pct >= 0.40:
@@ -112,17 +118,17 @@ def run():
                     print(f"[LOCK-PROFIT] {sym} ROI {roi_pct:+.2f}% -> SL diturunkan ke {cur_sl}")
 
         prompt = (
-            f"Kamu Whale Quant Trader {sym} ({lev}x). Tugas utamamu: KELUAR DI PUNCAK SEBELUM HARGA BERBALIK! "
+            f"Kamu Whale Quant Trader {sym} ({lev}x). Tugasmu: KELUAR DI PUNCAK SEBELUM HARGA BERBALIK & JAGA TITIK PEMBATALAN STRUKTUR! "
             f"ATURAN FEE BINGX: Total fee 0.10% harga (0.50% ROI 5x). "
             f"Posisi: {side.upper()} | Entry: {entry} | Live: {live} | PnL Harga: {pnl_pct:+.2f}% (ROI Layar: {roi_pct:+.2f}%) | SL Aktif: {cur_sl}. "
             f"5m (6 candle): {df5.tail(6)[['o','h','l','c','v','r6','r12']].round(6).to_dict('records')} | "
             f"15m (4 candle): {df15.tail(4)[['o','h','l','c','v','r6','r12']].round(6).to_dict('records')} | "
             f"1h (4 candle): {df1h.tail(4)[['o','h','l','c','v','r6','r12','r24']].round(6).to_dict('records')} | "
             f"2h (3 candle): {df2h.tail(3)[['o','h','l','c','v','r6','r12']].round(6).to_dict('records')}. "
-            f"Analisa tanda kelelahan tren (sumbu penolakan/wick panjang di resistance/support, RSI ekstrem >75/<25, atau volume melemah): "
-            f"- 'CLOSE': Jika PnL Harga >= +0.30% (ROI >= +1.5%) DAN muncul tanda penolakan/kelelahan tren (panen untung sebelum berbalik!), ATAU jika struktur tren 1h/2h benar-benar jebol parah. "
-            f"- 'ADD': Jika PnL Harga > +1.5% dan momentum 1h/2h masih meledak kuat tanpa penolakan. "
-            f"- 'HOLD': Jika tren 1h/2h masih sehat dan belum ada tanda pembalikan arah. "
+            f"Putuskan tindakan LIVE: "
+            f"- 'CLOSE': Jika PnL Harga >= +0.30% (ROI >= +1.5%) DAN muncul sumbu penolakan/kelelahan tren, ATAU jika support/resistance kunci tempat pantulan jebol tembus (skenario batal). "
+            f"- 'ADD': Jika PnL Harga > +1.5% dan momentum 1h/2h masih meledak kuat. "
+            f"- 'HOLD': Jika struktur tren masih valid dan belum menembus titik pembatalan. "
             f'Balas JSON: {{"act":"HOLD"/"ADD"/"CLOSE", "sl": angka_sl_baru_atau_0, "r":"alasan singkat"}}'
         )
         dec = tanya_ai(prompt)
@@ -133,7 +139,7 @@ def run():
             try: ex.cancel_all_orders(sym)
             except Exception: pass
             ex.create_order(sym, 'market', 'sell' if side == 'long' else 'buy', qty, None, {'positionSide': side.upper()})
-            log(f"AI PANEN {side.upper()} {sym} @ {live} (ROI {roi_pct:+.2f}%) | {rsn}")
+            log(f"AI PANEN/EXIT {side.upper()} {sym} @ {live} (ROI {roi_pct:+.2f}%) | {rsn}")
         elif act == "ADD" and (qty * entry) < (total * lev * 0.45) and (free * 0.25 * lev) >= 11:
             aqty = float(ex.amount_to_precision(sym, (free * 0.25 * lev) / live))
             ex.create_order(sym, 'market', 'buy' if side == 'long' else 'sell', aqty, None, {'positionSide': side.upper()})
@@ -142,7 +148,8 @@ def run():
             sl_set = set_sl(sym, side, qty, sl_baru)
             log(f"AI ADD {side.upper()} {sym} +{aqty} @ {live} | SL:{sl_set} | {rsn}")
         elif n_sl > 0 and pnl_pct < 0.40:
-            if (side == 'long' and n_sl < live * (1 - min_sl) and n_sl > cur_sl) or (side == 'short' and n_sl > live * (1 + min_sl) and (cur_sl == 0 or n_sl < cur_sl)):
+            if (side == 'long' and live * (1 - max_sl) <= n_sl <= live * (1 - min_sl) and n_sl > cur_sl) or \
+               (side == 'short' and live * (1 + min_sl) <= n_sl <= live * (1 + max_sl) and (cur_sl == 0 or n_sl < cur_sl)):
                 set_sl(sym, side, qty, n_sl)
         return
 
@@ -171,8 +178,9 @@ def run():
             f"15m (4 candle): {df15.tail(4)[['o','h','l','c','v','r6','r12']].round(6).to_dict('records')} | "
             f"1h (4 candle): {df1h.tail(4)[['o','h','l','c','v','r6','r12','r24']].round(6).to_dict('records')} | "
             f"2h (3 candle): {df2h.tail(3)[['o','h','l','c','v','r6','r12']].round(6).to_dict('records')}. "
-            f"Pilih LONG atau SHORT jika tren besar 1h & 2h kuat (termasuk Re-Entry segera setelah Take Profit jika tren masih berlanjut!) dan BUKAN pasar gergaji sideways. Jika ragu, pilih WAIT. "
-            f'Balas JSON: {{"act":"LONG"/"SHORT"/"WAIT", "sl": angka_sl, "r":"alasan singkat"}}'
+            f"Pilih LONG atau SHORT jika tren besar 1h & 2h kuat (termasuk Re-Entry segera setelah Take Profit jika tren masih berlanjut!) dan BUKAN pasar gergaji sideways. "
+            f"WAJIB tentukan 'sl' tepat di titik pembatalan struktur (sedikit di bawah support ayunan terakhir untuk LONG, atau sedikit di atas resistance ayunan terakhir untuk SHORT). "
+            f'Balas JSON: {{"act":"LONG"/"SHORT"/"WAIT", "sl": angka_sl_pembatalan_struktur, "r":"alasan singkat"}}'
         )
         dec = tanya_ai(prompt)
         act, sl_ai, rsn = dec.get("act", "WAIT").upper(), float(dec.get("sl", 0)), dec.get("r", "-")
@@ -180,10 +188,10 @@ def run():
 
         if act in ["LONG", "SHORT"] and (free * 0.35 * lev) >= 11:
             if act == "LONG":
-                sl_final = min(sl_ai, live * (1 - min_sl)) if sl_ai > 0 else live * (1 - min_sl)
+                sl_final = min(sl_ai, live * (1 - min_sl)) if sl_ai > 0 else live * (1 - 0.012)
                 sl_final = max(sl_final, live * (1 - max_sl))
             else:
-                sl_final = max(sl_ai, live * (1 + min_sl)) if sl_ai > 0 else live * (1 + min_sl)
+                sl_final = max(sl_ai, live * (1 + min_sl)) if sl_ai > 0 else live * (1 + 0.012)
                 sl_final = min(sl_final, live * (1 + max_sl))
 
             qty = float(ex.amount_to_precision(sym, (free * 0.35 * lev) / live))
