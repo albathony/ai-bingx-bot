@@ -40,3 +40,4 @@
 [05/12 17:30 WIB] AI ENTRY SHORT BTC/USDT:USDT Qty:0.0009 @ 43390.3 | SL:44850.0 | Konfirmasi tren bearish kuat pada timeframe 1h dan 2h dengan breakdown signifikan, volume tinggi, dan momentum 5m/15m menunjukkan tekanan jual masif.
 [05/12 18:55 WIB] SNIPER SHORT BTC/USDT:USDT Qty:0.0009 @ 43208.2 | SL:43985.9 | Tren 1h dan 2h menunjukkan tekanan jual yang kuat dengan volume besar dan breakdown tajam di bawah level 44k, bukan sideways.
 [05/12 19:35 WIB] SNIPER SHORT BTC/USDT:USDT Qty:0.0009 @ 42150.0 | SL:42908.7 | Trail:0.55% | Tren 1h dan 2h menunjukkan tekanan turun yang kuat dengan breakdown beruntun dari area 45k ke kisaran 42150, bukan sideways gergaji. Momentum sell masih mendominasi.
+[05/12 20:55 WIB] SNIPER LONG 1000PEPE/USDT:USDT Qty:12044.0 @ 0.0028103 | SL:0.00272 | Trail:0.75% | Tren kuat di timeframe kecil (5m dan 15m) menunjukkan momentum bullish yang solid dengan RSI menanjak, didukung breakout harga mendekati resisten atas pada 1h dan 2h.
