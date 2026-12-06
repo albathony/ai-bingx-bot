@@ -34,3 +34,4 @@
 [07/12 02:31 WIB] AI LIMIT LONG [TREND_HUNTER] BTC/USDT:USDT Qty:0.0006 @ 46020.0 (Target SL:45450.0) | Memanfaatkan area retest di atas support 45919.4 dalam struktur tren naik 1h, R:R memenuhi syarat > 1.8x menuju target resistance 47288.0.
 [07/12 02:36 WIB] AI LIMIT LONG [TREND_HUNTER] BTC/USDT:USDT Qty:0.0006 @ 46020.0 (Target SL:45450.0) | Memanfaatkan area retest di atas support 45919.4 dalam struktur tren naik 1h, R:R memenuhi syarat > 1.8x menuju target resistance 47288.0.
 [07/12 02:40 WIB] AI LIMIT LONG [TREND_HUNTER] BTC/USDT:USDT Qty:0.0006 @ 45950.0 (Target SL:45450.0) | Memanfaatkan area retest di atas support 15m 45919.4 dalam struktur tren naik 1h, R:R memenuhi syarat > 1.8x menuju target resistance 47288.0.
+[07/12 02:46 WIB] AI LIMIT LONG [TREND_HUNTER] 1000PEPE/USDT:USDT Qty:7173.0 @ 0.00348 (Target SL:0.00342) | Memanfaatkan area retest di atas support 15m 0.003472 dalam struktur tren naik 1h, R:R memenuhi syarat menuju target resistance atas.
