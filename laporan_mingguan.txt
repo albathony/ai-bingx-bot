@@ -9,3 +9,4 @@
 [06/12 11:56 WIB] AI ENTRY [SNIPER_SCALPER] LONG 1000PEPE/USDT:USDT Qty:10647.0 @ 0.0030693 | SL Tunggal:0.003038 | Volume lonjakan 5m solid dengan ayunan harga melewati ambang bersih fee BingX (>0.30%), struktur RSI murni mendukung momentum naik jangka pendek.
 [06/12 12:31 WIB] AI LIMIT ENTRY [TREND_HUNTER] LONG 1000PEPE/USDT:USDT Qty:10687.0 @ 0.0030919 (Diskon Pullback) | Breakout kuat pada timeframe 1h/2h, RSI sehat, ruang gerak bersih memenuhi syarat >0.30% dengan leverage 4x.
 [06/12 12:36 WIB] AI LIMIT ENTRY [TREND_HUNTER] LONG 1000PEPE/USDT:USDT Qty:10651.0 @ 0.0031022 (Diskon Pullback) | Tren 1h dan 2h bullish kuat, volume besar, didukung momentum positif berita crypto global, ruang gerak bersih memenuhi syarat.
+[06/12 12:41 WIB] AI LIMIT ENTRY [TREND_HUNTER] LONG 1000PEPE/USDT:USDT Qty:10665.0 @ 0.0030983 (Diskon Pullback) | Breakout kuat pada timeframe 1h/2h dengan volume tinggi dan RSI menunjukkan momentum bullish yang stabil.
