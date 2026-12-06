@@ -28,3 +28,4 @@
 [06/12 22:11 WIB] AI MARKET ENTRY LONG [TREND_HUNTER] BTC/USDT:USDT Qty:0.0008 @ 46115.6 | SL:45650.0 | Volume meningkat, harga memantul dari S_dekat (44826.4) dan bertahan di atas 46000, struktur 15m/1h menunjukkan momentum bullish berkelanjutan menuju R1 (47288.0).
 [06/12 22:36 WIB] AI MARKET LONG BTC/USDT:USDT Qty:0.0008 @ 46752.3 | SL:46100.0 | Momentum impulsif bullish 15m/1h berlanjut setelah memantul kuat dari support 46000. SL dipasang di bawah swing low 15m dengan R:R > 1.8x.
 [07/12 02:11 WIB] AI LIMIT LONG [TREND_HUNTER] BTC/USDT:USDT Qty:0.0008 @ 46040.0 | SL:0.0 | Memanfaatkan area retest di atas support 46000 dalam struktur tren naik 1h/2h, RR memenuhi syarat > 1.8x menuju target resistance atas.
+[07/12 02:16 WIB] AI LIMIT LONG [TREND_HUNTER] BTC/USDT:USDT Qty:0.0008 @ 46040.0 | SL:0.0 | Memanfaatkan area retest di atas support 46000 dalam struktur tren naik 1h/2h, RR memenuhi syarat > 1.8x menuju target resistance R1 (47288.0).
