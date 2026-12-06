@@ -7,3 +7,4 @@
 [06/12 11:06 WIB] AI ENTRY [SNIPER_SCALPER] LONG 1000PEPE/USDT:USDT Qty:10680.0 @ 0.0030407 | SL Tunggal:0.0030103 | Ayunan 5m/15m aktif dengan ruang gerak bersih melampaui biaya BingX dan ATR 0.88% mendukung scalping momentum naik.
 [06/12 11:51 WIB] AI LIMIT ENTRY [TREND_HUNTER] LONG 1000PEPE/USDT:USDT Qty:10645.0 @ 0.00307 (Diskon Pullback) | Breakout kuat pada timeframe 1h/2h dengan volume masif dan ruang gerak bersih melewati biaya transaksi BingX.
 [06/12 11:56 WIB] AI ENTRY [SNIPER_SCALPER] LONG 1000PEPE/USDT:USDT Qty:10647.0 @ 0.0030693 | SL Tunggal:0.003038 | Volume lonjakan 5m solid dengan ayunan harga melewati ambang bersih fee BingX (>0.30%), struktur RSI murni mendukung momentum naik jangka pendek.
+[06/12 12:31 WIB] AI LIMIT ENTRY [TREND_HUNTER] LONG 1000PEPE/USDT:USDT Qty:10687.0 @ 0.0030919 (Diskon Pullback) | Breakout kuat pada timeframe 1h/2h, RSI sehat, ruang gerak bersih memenuhi syarat >0.30% dengan leverage 4x.
