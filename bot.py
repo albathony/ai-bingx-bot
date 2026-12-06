@@ -83,7 +83,7 @@ def ambil_berita_terbaru():
 def tanya_ai(prompt):
     berita = ambil_berita_terbaru()
     prompt_lengkap = f"BERITA KRIPTO TERBARU: {berita}\n\n{prompt}"
-    for model_name in ("gemini-2.5-flash", "gemini-2.0-flash"):
+    for model_name in ("gemini-3.5-flash-lite", "gemini-3.6-flash"):
         try:
             res = ai.models.generate_content(
                 model=model_name,
