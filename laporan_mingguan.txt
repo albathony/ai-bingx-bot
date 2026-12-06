@@ -38,3 +38,4 @@
 [07/12 02:51 WIB] AI ENTRY LONG [TREND_HUNTER|Skor:85] BTC/USDT:USDT Qty:0.0006 @ 46537.4 | SL:45950.0 | Breakout lanjutan di atas support 15m dengan volume konfirmasi yang kuat pada struktur tren naik 1h.
 [07/12 03:21 WIB] AI ENTRY LONG [TREND_HUNTER|Skor:82] BTC/USDT:USDT Qty:0.0008 @ 46552.8 | SL:45950.0 | Memanfaatkan area retest di atas support 15m dalam struktur tren naik 1h/2h, R:R > 1.8x menuju target resistance 47288.0.
 [07/12 03:56 WIB] AI ENTRY LONG [TREND_HUNTER|Skor:84] BTC/USDT:USDT Qty:0.0008 @ 46705.9 | SL:46243.2 | Memanfaatkan area retest di atas support 15m/1h dalam struktur tren naik utama, dengan R:R memenuhi syarat > 1.8x menuju target resistance 47288.0.
+[07/12 05:01 WIB] AI ENTRY LONG [TREND_HUNTER|Skor:83] BTC/USDT:USDT Qty:0.0008 @ 46286.3 | SL:45800.0 | Memanfaatkan area retest di atas support kuat 15m/1h dalam struktur tren naik utama, R:R > 1.8x menuju target resistance 47288.0.
