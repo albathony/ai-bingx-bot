@@ -14,3 +14,4 @@
 [06/12 14:16 WIB] AI LIMIT ENTRY [TREND_HUNTER] LONG 1000PEPE/USDT:USDT Qty:10570.0 @ 0.0031922 (Diskon Pullback) | Strong bullish momentum across 1h and 2h charts with high volume surge, clean breakout above resistance, net profit space exceeds fee threshold with 4x leverage.
 [06/12 15:16 WIB] AI TRAIL SL SHORT 1000PEPE/USDT:USDT -> 0.0031522 | Tren 15m/1h menunjukkan tekanan jual setelah menyentuh area dekat resistance, posisi SHORT profit tipis, geser SL ke swing high lokal 5m untuk mengamankan risiko.
 [06/12 15:19 WIB] AI TRAIL SL SHORT 1000PEPE/USDT:USDT -> 0.003118 | Posisi Short sedang profit dan membentuk lower low baru pada timeframe 5m. Menggeser SL untuk mengunci keuntungan dan meminimalkan risiko.
+[06/12 15:26 WIB] AI TRAIL SL SHORT 1000PEPE/USDT:USDT -> 0.0031522 | Tren 5m dan 15m menunjukkan penurunan lanjutan setelah gagal menembus resistance, geser SL ke swing high terbaru (0.0031522) untuk mengunci profit secara ketat.
