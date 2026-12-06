@@ -152,6 +152,10 @@ def run():
     if pos_list:
         p = pos_list[0]
         sym, side, qty, entry = p['symbol'], p['side'], float(p['contracts']), float(p['entryPrice'])
+        for k in CFG.keys():
+            if k != sym:
+                sapu_bersih_order(k)
+
         lev, min_sl, base_max_sl = CFG[sym]
         df5, df15 = get_df(sym, "5m"), get_df(sym, "15m")
         df1h, df2h = get_df(sym, "1h"), get_df(sym, "2h")
@@ -226,27 +230,11 @@ def run():
                 set_sl(sym, side, qty, n_sl)
         return
 
-    # 2. ADU SKOR PELUANG (DUEL BTC VS 1000PEPE) & PERTAHANKAN LIMIT AKTIF 15 MENIT
+    # 2. ADU SKOR PELUANG (DUEL BTC VS 1000PEPE) -> EKSEKUSI LANGSUNG MARKET ORDER
     kandidat = []
     for sym, (lev, min_sl, base_max_sl) in CFG.items():
+        sapu_bersih_order(sym)
         cek_riwayat_tertutup(sym)
-
-        ada_limit_aktif = False
-        try:
-            open_ords = aman_api(ex.fetch_open_orders, sym)
-            for o in open_ords:
-                if str(o.get('type', '')).lower() == 'limit':
-                    umur_detik = (time.time() * 1000 - int(o.get('timestamp') or 0)) / 1000
-                    if umur_detik < 900:
-                        print(f"[WAIT-LIMIT] {sym} antrean Limit @ {o.get('price')} masih aktif ({int(umur_detik)}d / 900d).")
-                        ada_limit_aktif = True
-                    else:
-                        sapu_bersih_order(sym)
-        except Exception:
-            pass
-
-        if ada_limit_aktif:
-            continue
 
         df5, df15 = get_df(sym, "5m"), get_df(sym, "15m")
         df1h, df2h = get_df(sym, "1h"), get_df(sym, "2h")
@@ -257,45 +245,43 @@ def run():
         dyn_max_sl = min(0.030, max(base_max_sl, atr_15m * 1.8))
 
         prompt = (
-            f"Kamu Master Quant Trader {sym} ({lev}x). Fee BingX: 0.10% (Market) / 0.04% (Limit). "
+            f"Kamu Master Quant Trader {sym} ({lev}x). Eksekusi langsung MARKET ORDER tanpa antre Limit. Fee BingX: 0.10% pulang-pergi. "
             f"MEMORI 5 LOG TERAKHIR: {memori}\n"
             f"1. PETA UTAMA 2h: {df2h.tail(4)[['o','h','l','c','v','r6','r12']].round(6).to_dict('records')} | "
             f"1h (S1:{s1_1h}, R1:{r1_1h}): {df1h.tail(4)[['o','h','l','c','v','r6','r12','r24']].round(6).to_dict('records')}\n"
             f"2. KONFIRMASI 15m (S1:{s1_15}, R1:{r1_15}): {df15.tail(6)[['o','h','l','c','v','r6','r12']].round(6).to_dict('records')} | "
             f"5m: {df5.tail(6)[['o','h','l','c','v','r6','r12']].round(6).to_dict('records')}\n"
             f"Harga Live: {live} | Volatilitas ATR 15m: {atr_15m*100:.2f}%.\n"
-            f"ATURAN LOGIKA WAJIB:\n"
-            f"- Analisis peta besar 2h & 1h dulu sebelum 15m/5m. Jangan sekadar mengekor 1 warna candle!\n"
-            f"- Hukum Major Breakout: Jika 1h/2h baru menjebol batas atas, penurunan tipis setelahnya adalah profit taking (cari LONG di support, JANGAN SHORT!).\n"
-            f"- Evaluasi anatomi 5 candle beruntun: Bedakan badan candle tebal + volume naik (lanjut tren) vs badan mengecil + sumbu panjang di Resistance/Support (balik arah).\n"
-            f"- Pilih mode: 'TREND_HUNTER' (tren 1h/2h kuat) atau 'SNIPER_SCALPER' (ayunan 15m lebar di atas fee).\n"
-            f"- Pilih tipe order: 'MARKET' jika breakout/pantulan baru pecah di area kunci, atau 'LIMIT' (isi entry_price diskon koreksi) jika harga sudah lari.\n"
-            f"- Beri nilai 'skor' (1-100) seberapa matang, bersih, dan menguntungkan peluang {sym} ini dibanding aset lain. Jika kurang meyakinkan, isi skor < 70 atau act='WAIT'.\n"
-            f"Balas JSON dengan kunci: analisis_struktur, mode (TREND_HUNTER/SNIPER_SCALPER), act (LONG/SHORT/WAIT), skor (1-100), order_type (MARKET/LIMIT), entry_price (angka), sl (angka), r (alasan_singkat)"
+            f"ATURAN LOGIKA WAJIB (DIRECT MARKET):\n"
+            f"- Analisis peta besar 2h & 1h dulu sebelum 15m/5m. Jangan mengekor 1 warna candle!\n"
+            f"- Hukum Major Breakout: Jika 1h/2h baru menjebol batas atas, penurunan tipis setelahnya adalah profit taking (cari pantulan LONG di support, JANGAN SHORT!).\n"
+            f"- Kapan Masuk Market: Masuk HANYA saat harga baru saja menjebol Resistance/Support (breakout awal) ATAU tepat saat memantul terkonfirmasi dari area Support/Resistance! JANGAN kejar jika harga sudah lari jauh di pucuk.\n"
+            f"- Evaluasi anatomi 5 candle beruntun: Bedakan badan candle tebal + volume naik (lanjut tren) vs badan mengecil + sumbu panjang (balik arah).\n"
+            f"- Pastikan potensi ruang profit minimal 1.8x lebih besar dari jarak SL dan di atas fee 0.10%.\n"
+            f"- Pilih mode: 'TREND_HUNTER' (tren 1h/2h kuat) atau 'SNIPER_SCALPER' (ayunan 15m lebar).\n"
+            f"- Beri nilai 'skor' (1-100) seberapa matang peluang {sym} ini. Jika kurang meyakinkan atau telat, isi skor < 72 atau act='WAIT'.\n"
+            f"Balas JSON dengan kunci: analisis_struktur, mode (TREND_HUNTER/SNIPER_SCALPER), act (LONG/SHORT/WAIT), skor (1-100), sl (angka), r (alasan_singkat)"
         )
         dec = tanya_ai(prompt)
         act = dec.get("act", "WAIT").upper()
         skor = int(dec.get("skor", 0))
         mode = dec.get("mode", "TREND_HUNTER").upper()
-        otype = dec.get("order_type", "MARKET").upper()
-        e_ai = float(dec.get("entry_price", live))
         sl_ai = float(dec.get("sl", 0))
         rsn = dec.get("r", "-")
-        print(f"[AI-SCAN] {sym} @ {live} [{mode}] -> {act} ({otype}) | Skor:{skor} | {rsn}")
+        print(f"[AI-SCAN] {sym} @ {live} [{mode}] -> {act} | Skor:{skor} | {rsn}")
 
-        if act in ["LONG", "SHORT"] and sl_ai > 0 and skor >= 70:
+        if act in ["LONG", "SHORT"] and sl_ai > 0 and skor >= 72:
             kandidat.append({
                 "sym": sym, "lev": lev, "min_sl": min_sl, "dyn_max_sl": dyn_max_sl,
-                "live": live, "act": act, "skor": skor, "mode": mode, "otype": otype,
-                "e_ai": e_ai, "sl_ai": sl_ai, "rsn": rsn
+                "live": live, "act": act, "skor": skor, "mode": mode,
+                "sl_ai": sl_ai, "rsn": rsn
             })
 
     if kandidat:
         best = max(kandidat, key=lambda x: x["skor"])
         sym, lev, min_sl, dyn_max_sl = best["sym"], best["lev"], best["min_sl"], best["dyn_max_sl"]
-        live, act, otype, e_ai, sl_ai, rsn, mode, skor = best["live"], best["act"], best["otype"], best["e_ai"], best["sl_ai"], best["rsn"], best["mode"], best["skor"]
+        live, act, sl_ai, rsn, mode, skor = best["live"], best["act"], best["sl_ai"], best["rsn"], best["mode"], best["skor"]
 
-        sapu_bersih_order(sym)
         bal = aman_api(ex.fetch_balance)['USDT']
         free = float(bal['free'])
         notional = free * 0.35 * lev
@@ -308,23 +294,15 @@ def run():
                 pass
 
             if act == "LONG":
-                e_final = min(live * 0.9992, max(live * 0.985, e_ai)) if otype == "LIMIT" else live
-                sl_final = max(e_final * (1 - dyn_max_sl), min(e_final * (1 - min_sl), sl_ai))
+                sl_final = max(live * (1 - dyn_max_sl), min(live * (1 - min_sl), sl_ai))
             else:
-                e_final = max(live * 1.0008, min(live * 1.015, e_ai)) if otype == "LIMIT" else live
-                sl_final = min(e_final * (1 + dyn_max_sl), max(e_final * (1 + min_sl), sl_ai))
+                sl_final = min(live * (1 + dyn_max_sl), max(live * (1 + min_sl), sl_ai))
 
-            e_prec = float(ex.price_to_precision(sym, e_final))
-            qty = float(ex.amount_to_precision(sym, notional / e_prec))
+            qty = float(ex.amount_to_precision(sym, notional / live))
             side_ord = 'buy' if act == 'LONG' else 'sell'
-
-            if otype == "LIMIT":
-                aman_api(ex.create_order, sym, 'limit', side_ord, qty, e_prec, {'positionSide': act})
-                log(f"AI LIMIT {act} [{mode}|Skor:{skor}] {sym} Qty:{qty} @ {e_prec} (Target SL:{round(sl_final, 7)}) | {rsn}")
-            else:
-                aman_api(ex.create_order, sym, 'market', side_ord, qty, None, {'positionSide': act})
-                sl_set = set_sl(sym, act.lower(), qty, sl_final)
-                log(f"AI ENTRY {act} [{mode}|Skor:{skor}] {sym} Qty:{qty} @ {live} | SL:{sl_set} | {rsn}")
+            aman_api(ex.create_order, sym, 'market', side_ord, qty, None, {'positionSide': act})
+            sl_set = set_sl(sym, act.lower(), qty, sl_final)
+            log(f"AI ENTRY {act} [{mode}|Skor:{skor}] {sym} Qty:{qty} @ {live} | SL:{sl_set} | {rsn}")
 
 if __name__ == "__main__":
     run()
