@@ -23,3 +23,4 @@
 [06/12 20:21 WIB] AI MARKET ENTRY LONG [TREND_HUNTER] BTC/USDT:USDT Qty:0.0009 @ 46642.5 | SL:46150.0 | Breakout kuat di timeframe 1h dengan volume tinggi menuju area R1, struktur harga bullish mendominasi.
 [06/12 20:41 WIB] AI MARKET ENTRY SHORT [TREND_HUNTER] BTC/USDT:USDT Qty:0.0008 @ 45960.2 | SL:46600.0 | Breakdown tajam dari resistance dengan volume besar 366.17 BTC, menembus bawah support dekat 44695.9 secara implisit, momentum berlanjut turun ke S1.
 [06/12 20:56 WIB] AI MARKET ENTRY LONG [TREND_HUNTER] BTC/USDT:USDT Qty:0.0008 @ 46108.8 | SL:45650.0 | Breakout struktur 1h valid dengan volume tinggi, tren impulsif naik setelah koreksi sehat tertahan di atas S_dekat, r_reward memenuhi syarat > 1.8x.
+[06/12 21:36 WIB] AI MARKET ENTRY LONG [TREND_HUNTER] BTC/USDT:USDT Qty:0.0008 @ 46395.4 | SL:45750.0 | Volume lonjakan kuat pada timeframe kecil dan menengah setelah retest support dekat, menunjukkan momentum bullish berlanjut menuju target resistance atas.
