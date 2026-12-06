@@ -15,10 +15,9 @@ ex = ccxt.bingx({
 ai = genai.Client(api_key=os.environ.get("GEMINI_API_KEY"))
 WIB = timezone(timedelta(hours=7))
 
-# [Leverage, Min_SL_Pct, Max_SL_Pct, Min_ATR_Pct_15m]
 CFG = {
-    "BTC/USDT:USDT":      [5, 0.005, 0.0085, 0.0035],
-    "1000PEPE/USDT:USDT": [4, 0.008, 0.0120, 0.0060]
+    "BTC/USDT:USDT":      5,
+    "1000PEPE/USDT:USDT": 4
 }
 
 def log(msg):
@@ -33,41 +32,29 @@ def get_df(sym, tf):
         d = df['c'].diff()
         df[f'r{p}'] = 100 - (100 / (1 + d.where(d > 0, 0).ewm(alpha=1/p).mean() / (-d.where(d < 0, 0)).ewm(alpha=1/p).mean().replace(0, np.nan)))
     tr = pd.concat([df['h'] - df['l'], (df['h'] - df['c'].shift()).abs(), (df['l'] - df['c'].shift()).abs()], axis=1).max(axis=1)
-    df['atr_pct'] = tr.rolling(14).mean() / df['c']
+    df['atr_pct'] = (tr.rolling(14).mean() / df['c']) * 100
     return df
 
-def cek_riwayat_tertutup(sym):
-    try:
-        trades = ex.fetch_my_trades(sym, limit=3)
-        sudah = open("laporan_mingguan.txt", encoding="utf-8").read() if os.path.exists("laporan_mingguan.txt") else ""
-        for t in trades:
-            tid = str(t.get('id') or t.get('timestamp'))
-            info = t.get('info', {})
-            pnl = float(info.get('realisedPnl') or info.get('realizedPnl') or info.get('profit') or 0)
-            ts_ms = int(t.get('timestamp') or 0)
-            if pnl != 0 and tid not in sudah:
-                status = "PROFIT SERVER" if pnl > 0 else "SL HIT SERVER"
-                log(f"{status} [{sym}] ID:{tid} | PnL Bersih: {pnl:+.4f} USDT")
-                sudah += tid
-            if pnl < 0 and (time.time() * 1000 - ts_ms) < (30 * 60 * 1000):
-                return True
-    except Exception:
-        pass
-    return False
-
 def ambil_berita_terbaru():
-    try:
-        req = urllib.request.Request("https://cointelegraph.com/rss", headers={'User-Agent': 'Mozilla/5.0'})
-        xml_data = urllib.request.urlopen(req, timeout=5).read()
-        root = ET.fromstring(xml_data)
-        judul = [item.find('title').text for item in root.findall('.//item')[:5]]
-        return " | ".join(judul)
-    except Exception:
-        return "Tidak ada berita baru diambil"
+    urls = [
+        "https://cointelegraph.com/rss",
+        "https://www.coindesk.com/arc/outboundfeeds/rss/"
+    ]
+    hasil = []
+    for u in urls:
+        try:
+            req = urllib.request.Request(u, headers={'User-Agent': 'Mozilla/5.0'})
+            xml_data = urllib.request.urlopen(req, timeout=5).read()
+            root = ET.fromstring(xml_data)
+            judul = [item.find('title').text.strip() for item in root.findall('.//item')[:4] if item.find('title') is not None]
+            hasil.extend(judul)
+        except Exception:
+            pass
+    return " | ".join(hasil[:6]) if hasil else "Tidak ada berita baru diambil"
 
 def tanya_ai(prompt):
     berita = ambil_berita_terbaru()
-    prompt_lengkap = f"BERITA KRIPTO TERBARU: {berita}\n\n{prompt}"
+    prompt_lengkap = f"RADAR BERITA KRIPTO REAL-TIME: {berita}\n\n{prompt}"
     for model_name in ("gemini-2.5-flash", "gemini-2.0-flash"):
         try:
             res = ai.models.generate_content(
@@ -81,75 +68,98 @@ def tanya_ai(prompt):
         except Exception:
             print(f"Model {model_name} sibuk, mencoba cadangan...")
             time.sleep(2)
-    return {"act": "WAIT", "sl": 0, "r": "Server AI padat"}
+    return {"act": "WAIT", "mode": "STANDBY", "sl": 0, "tp": 0, "r": "Server AI padat"}
 
-def get_active_sl(sym):
+def cek_riwayat_server(sym):
     try:
-        for o in ex.fetch_open_orders(sym):
-            sp = float(o.get('stopPrice') or o.get('info', {}).get('stopPrice') or 0)
-            if sp > 0:
-                return sp
+        trades = ex.fetch_my_trades(sym, limit=4)
+        sudah = open("laporan_mingguan.txt", encoding="utf-8").read() if os.path.exists("laporan_mingguan.txt") else ""
+        for t in trades:
+            tid = str(t.get('id') or t.get('timestamp'))
+            info = t.get('info', {})
+            pnl = float(info.get('realisedPnl') or info.get('realizedPnl') or info.get('profit') or 0)
+            if pnl != 0 and tid not in sudah:
+                label = "SERVER TP PANEN" if pnl > 0 else "SERVER SL BATAL"
+                log(f"{label} [{sym}] ID:{tid} | Net PnL: {pnl:+.4f} USDT")
+                sudah += tid
     except Exception:
         pass
-    return 0.0
 
-def set_sl(sym, side, qty, pr):
+def get_active_orders(sym):
+    sl_pr, tp_pr = 0.0, 0.0
+    try:
+        for o in ex.fetch_open_orders(sym):
+            otype = str(o.get('type', '')).upper()
+            sp = float(o.get('stopPrice') or o.get('info', {}).get('stopPrice') or 0)
+            if sp > 0:
+                if 'TAKE_PROFIT' in otype:
+                    tp_pr = sp
+                else:
+                    sl_pr = sp
+    except Exception:
+        pass
+    return sl_pr, tp_pr
+
+def pasang_bracket(sym, side, qty, sl_pr, tp_pr):
     try:
         ex.cancel_all_orders(sym)
     except Exception:
         pass
-    sp = float(ex.price_to_precision(sym, pr))
-    ex.create_order(sym, 'STOP_MARKET', 'sell' if side == 'long' else 'buy', qty, None, {'stopPrice': sp, 'positionSide': side.upper()})
-    return sp
+    close_side = 'sell' if side == 'long' else 'buy'
+    pos_side = side.upper()
+    sl_set, tp_set = 0.0, 0.0
+    if sl_pr > 0:
+        sl_set = float(ex.price_to_precision(sym, sl_pr))
+        ex.create_order(sym, 'STOP_MARKET', close_side, qty, None, {'stopPrice': sl_set, 'positionSide': pos_side})
+    if tp_pr > 0:
+        tp_set = float(ex.price_to_precision(sym, tp_pr))
+        ex.create_order(sym, 'TAKE_PROFIT_MARKET', close_side, qty, None, {'stopPrice': tp_set, 'positionSide': pos_side})
+    return sl_set, tp_set
 
 def run():
+    for s in CFG.keys():
+        cek_riwayat_server(s)
+
     pos_list = [p for p in ex.fetch_positions(list(CFG.keys())) if float(p.get('contracts', 0)) > 0]
     bal = ex.fetch_balance()['USDT']
     free, total = float(bal['free']), float(bal['total'])
 
+    # 1. SENJATA PENGAWAL & PENUTUP POSISI AKTIF (2 MODE ADAPTIF)
     if pos_list:
         p = pos_list[0]
         sym, side, qty, entry = p['symbol'], p['side'], float(p['contracts']), float(p['entryPrice'])
-        lev, min_sl, max_sl, _ = CFG[sym]
+        lev = CFG[sym]
         df5, df15 = get_df(sym, "5m"), get_df(sym, "15m")
         df1h, df2h = get_df(sym, "1h"), get_df(sym, "2h")
         live = float(df5.iloc[-1]['c'])
         pnl_pct = ((live - entry) / entry if side == 'long' else (entry - live) / entry) * 100
         roi_pct = pnl_pct * lev
-        cur_sl = get_active_sl(sym)
-
-        if cur_sl == 0 or (side == 'long' and cur_sl < entry * (1 - max_sl)) or (side == 'short' and cur_sl > entry * (1 + max_sl)):
-            sl_wajib = entry * (1 - max_sl) if side == 'long' else entry * (1 + max_sl)
-            cur_sl = set_sl(sym, side, qty, sl_wajib)
-            print(f"[FIX-SL] SL diketatkan ke: {cur_sl}")
-
-        if pnl_pct >= 0.55:
-            if side == 'long':
-                target_sl = max(entry * 1.0030, live * (1 - 0.0035))
-                if target_sl > cur_sl:
-                    cur_sl = set_sl(sym, side, qty, target_sl)
-                    print(f"[LOCK-PROFIT] {sym} ROI {roi_pct:+.2f}% -> SL dinaikkan ke {cur_sl}")
-            else:
-                target_sl = min(entry * 0.9970, live * (1 + 0.0035))
-                if cur_sl == 0 or target_sl < cur_sl:
-                    cur_sl = set_sl(sym, side, qty, target_sl)
-                    print(f"[LOCK-PROFIT] {sym} ROI {roi_pct:+.2f}% -> SL diturunkan ke {cur_sl}")
+        cur_sl, cur_tp = get_active_orders(sym)
 
         prompt = (
-            f"Kamu Whale Quant Trader {sym} ({lev}x). Jaga agar penutupan profit bersih setelah fee (0.10%) & slippage! "
-            f"Posisi: {side.upper()} | Entry: {entry} | Live: {live} | PnL Harga: {pnl_pct:+.2f}% (ROI Layar: {roi_pct:+.2f}%) | SL Aktif: {cur_sl}. "
-            f"5m: {df5.tail(6)[['o','h','l','c','v','r6','r12']].round(6).to_dict('records')} | "
-            f"15m: {df15.tail(4)[['o','h','l','c','v','r6','r12']].round(6).to_dict('records')} | "
-            f"1h: {df1h.tail(4)[['o','h','l','c','v','r6','r12','r24']].round(6).to_dict('records')} | "
-            f"2h: {df2h.tail(3)[['o','h','l','c','v','r6','r12']].round(6).to_dict('records')}. "
-            f"Putuskan tindakan LIVE: "
-            f"- 'CLOSE': HANYA jika PnL Harga >= +0.55% (ROI >= +2.2%) DAN muncul penolakan/kelelahan tren, ATAU jika struktur tren patah total. "
-            f"- 'HOLD': Jika struktur tren masih valid dan SL sudah mengamankan posisi. "
-            f'Balas JSON: {{"act":"HOLD"/"CLOSE", "sl": angka_sl_baru_atau_0, "r":"alasan singkat"}}'
+            f"Kamu Autonomous Quant Trader {sym} ({lev}x). Bot ini akan tidur selama jeda siklus berikutnya, jadi keputusan SL & TP di server BingX adalah pelindung utamamu!\n"
+            f"FAKTA FEE BINGX: Taker fee pulang-pergi = 0.10% harga aset ({0.10*lev:.2f}% ROI).\n"
+            f"STATUS POSISI: {side.upper()} | Entry: {entry} | Live: {live} | PnL Harga: {pnl_pct:+.2f}% (ROI Layar: {roi_pct:+.2f}%) | SL Server: {cur_sl} | TP Server: {cur_tp}.\n"
+            f"DATA MULTI-TIMEFRAME (o,h,l,c,v,rsi6,rsi12,rsi24,atr_pct):\n"
+            f"- 5m (6 candle): {df5.tail(6)[['o','h','l','c','v','r6','r12','atr_pct']].round(6).to_dict('records')}\n"
+            f"- 15m (4 candle): {df15.tail(4)[['o','h','l','c','v','r6','r12','atr_pct']].round(6).to_dict('records')}\n"
+            f"- 1h (4 candle): {df1h.tail(4)[['o','h','l','c','v','r6','r12','r24','atr_pct']].round(6).to_dict('records')}\n"
+            f"- 2h (3 candle): {df2h.tail(3)[['o','h','l','c','v','r6','r12','atr_pct']].round(6).to_dict('records')}\n\n"
+            f"TUGAS EVALUASI SENJATA:\n"
+            f"1. Tentukan mode kondisi pasar saat ini: 'TREND_HUNTER' (jika tren 1h & 2h masih kuat searah posisi untuk mengejar profit besar +2% s/d +10% harga) atau 'SNIPER_SCALPER' (jika 1h/2h datar atau mulai melemah).\n"
+            f"2. Pilih tindakan taktis:\n"
+            f"   - 'CLOSE': Tutup seketika jika struktur tren patah/batal, muncul berita buruk ekstrem, ATAU dalam mode SNIPER_SCALPER profit bersih sudah melewati fee (> +0.30% harga) dan muncul penolakan candle.\n"
+            f"   - 'UPDATE_BRACKET': Jika posisi bertahan, hitung ulang harga SL (wajib geser SL ke atas/bawah entry untuk mengunci profit/Break-Even di atas fee 0.12% jika PnL Harga sudah >= +0.28%, atau kawal di bawah swing structure untuk TREND_HUNTER) dan perbarui target TP struktur di server.\n"
+            f"   - 'HOLD': Jika posisi sehat dan SL/TP di server sudah optimal.\n"
+            f'Balas JSON murni: {{"mode":"TREND_HUNTER"/"SNIPER_SCALPER", "act":"HOLD"/"UPDATE_BRACKET"/"CLOSE", "sl": angka_sl_baru_atau_0, "tp": angka_tp_baru_atau_0, "r":"alasan singkat"}}'
         )
         dec = tanya_ai(prompt)
-        act, n_sl, rsn = dec.get("act", "HOLD").upper(), float(dec.get("sl", 0)), dec.get("r", "-")
-        print(f"[AI-EXIT] {sym} (ROI {roi_pct:+.2f}%) -> {act} | {rsn}")
+        mode = dec.get("mode", "SNIPER_SCALPER").upper()
+        act = dec.get("act", "HOLD").upper()
+        n_sl = float(dec.get("sl", 0))
+        n_tp = float(dec.get("tp", 0))
+        rsn = dec.get("r", "-")
+        print(f"[AI-MANAGE|{mode}] {sym} (PnL {pnl_pct:+.2f}% | ROI {roi_pct:+.2f}%) -> {act} | {rsn}")
 
         if act == "CLOSE":
             try:
@@ -157,18 +167,20 @@ def run():
             except Exception:
                 pass
             ex.create_order(sym, 'market', 'sell' if side == 'long' else 'buy', qty, None, {'positionSide': side.upper()})
-            log(f"AI PANEN/EXIT {side.upper()} {sym} @ {live} (ROI {roi_pct:+.2f}%) | {rsn}")
-        elif n_sl > 0 and pnl_pct < 0.55:
-            if (side == 'long' and live * (1 - max_sl) <= n_sl <= live * (1 - min_sl) and n_sl > cur_sl) or \
-               (side == 'short' and live * (1 + min_sl) <= n_sl <= live * (1 + max_sl) and (cur_sl == 0 or n_sl < cur_sl)):
-                set_sl(sym, side, qty, n_sl)
+            log(f"AI CLOSE [{mode}] {side.upper()} {sym} @ {live} (PnL {pnl_pct:+.2f}% | ROI {roi_pct:+.2f}%) | {rsn}")
+        elif act == "UPDATE_BRACKET":
+            sl_use = n_sl if n_sl > 0 else cur_sl
+            tp_use = n_tp if n_tp > 0 else cur_tp
+            # Validasi arah agar SL/TP tidak terbalik terhadap harga live
+            valid_sl = (side == 'long' and 0 < sl_use < live) or (side == 'short' and sl_use > live)
+            valid_tp = (side == 'long' and tp_use > live) or (side == 'short' and 0 < tp_use < live)
+            if valid_sl or valid_tp:
+                sl_set, tp_set = pasang_bracket(sym, side, qty, sl_use if valid_sl else cur_sl, tp_use if valid_tp else cur_tp)
+                log(f"AI UPDATE BRACKET [{mode}] {sym} @ {live} | SL:{sl_set} | TP:{tp_set} | {rsn}")
         return
 
-    for sym, (lev, min_sl, max_sl, min_atr) in CFG.items():
-        if cek_riwayat_tertutup(sym):
-            print(f"[COOLDOWN] {sym} baru saja kena SL, istirahat 30 menit.")
-            continue
-
+    # 2. SENJATA INTELIJEN & EKSEKUSI PEMBUKAAN POSISI (2 MODE ADAPTIF)
+    for sym, lev in CFG.items():
         try:
             ex.cancel_all_orders(sym)
             ex.set_leverage(lev, sym, params={"side": "LONG"})
@@ -177,46 +189,48 @@ def run():
             pass
 
         df5, df15 = get_df(sym, "5m"), get_df(sym, "15m")
-        atr_15m = float(df15.iloc[-1]['atr_pct'])
-        if atr_15m < min_atr:
-            print(f"[SKIP-SIDEWAYS] {sym} pasar terlalu sempit (ATR 15m: {atr_15m*100:.2f}% < {min_atr*100:.2f}%).")
-            continue
-
         df1h, df2h = get_df(sym, "1h"), get_df(sym, "2h")
         live = float(df5.iloc[-1]['c'])
-        r6_5m = float(df5.iloc[-1]['r6'])
-        r6_1h = float(df1h.iloc[-1]['r6'])
-
-        if (38 <= r6_5m <= 62) and (35 <= r6_1h <= 65):
-            print(f"[SKIP-NETRAL] {sym} @ {live} | RSI6(5m):{r6_5m:.1f} | RSI6(1h):{r6_1h:.1f}")
-            continue
 
         prompt = (
-            f"Kamu Whale Quant Trader {sym} ({lev}x). Cari tren bersih dengan Risk:Reward minimal 1:2 setelah fee! "
-            f"Harga Live: {live} | Volatilitas ATR 15m: {atr_15m*100:.2f}%. "
-            f"5m: {df5.tail(6)[['o','h','l','c','v','r6','r12']].round(6).to_dict('records')} | "
-            f"15m: {df15.tail(4)[['o','h','l','c','v','r6','r12']].round(6).to_dict('records')} | "
-            f"1h: {df1h.tail(4)[['o','h','l','c','v','r6','r12','r24']].round(6).to_dict('records')} | "
-            f"2h: {df2h.tail(3)[['o','h','l','c','v','r6','r12']].round(6).to_dict('records')}. "
-            f"Pilih LONG atau SHORT HANYA jika arah 1h & 2h searah dengan momentum 5m/15m dan target profit realistis > +0.80% harga. Jika ragu, pilih WAIT. "
-            f"Tentukan SL ketat antara {min_sl*100:.2f}% hingga {max_sl*100:.2f}% dari harga live. "
-            f'Balas JSON: {{"act":"LONG"/"SHORT"/"WAIT", "sl": angka_sl, "r":"alasan singkat"}}'
+            f"Kamu Autonomous Quant Trader {sym} ({lev}x). Tugasmu menganalisis pasar dan merancang rencana eksekusi lengkap sebelum bot tidur!\n"
+            f"FAKTA FEE BINGX: Total biaya buka+tutup (Market Order) = 0.10% harga aset ({0.10*lev:.2f}% ROI).\n"
+            f"HARGA LIVE: {live}\n"
+            f"DATA MULTI-TIMEFRAME (o,h,l,c,v,rsi6,rsi12,rsi24,atr_pct):\n"
+            f"- 5m (6 candle): {df5.tail(6)[['o','h','l','c','v','r6','r12','atr_pct']].round(6).to_dict('records')}\n"
+            f"- 15m (4 candle): {df15.tail(4)[['o','h','l','c','v','r6','r12','atr_pct']].round(6).to_dict('records')}\n"
+            f"- 1h (4 candle): {df1h.tail(4)[['o','h','l','c','v','r6','r12','r24','atr_pct']].round(6).to_dict('records')}\n"
+            f"- 2h (3 candle): {df2h.tail(3)[['o','h','l','c','v','r6','r12','atr_pct']].round(6).to_dict('records')}\n\n"
+            f"ATURAN PEMILIHAN SENJATA & MODE:\n"
+            f"1. 'TREND_HUNTER' (Long Profit): Aktifkan jika tren 1h & 2h searah kuat dengan volume besar. Pasang SL di titik pembatalan struktur 15m/1h, dan pasang TP jauh di target resistensi/support utama 1h/2h (+2.0% s/d +8.0% dari harga live).\n"
+            f"2. 'SNIPER_SCALPER' (Profit Cepat): Aktifkan jika 1h/2h datar, namun ayunan 5m/15m memiliki ruang bersih minimal > 0.35% dari harga live (wajib cukup menutup fee 0.10% + profit bersih). Pasang SL ketat di balik swing 5m/15m dan TP presisi di resistensi/support terdekat.\n"
+            f"3. 'STANDBY' (act='WAIT'): Pilih jika pasar sideways sempit (ruang gerak < 0.30%), sinyal bertabrakan, atau ada berita berisiko tinggi.\n"
+            f"4. Pastikan Risk:Reward minimal 1:1.5 dan jarak TP wajib lebih besar dari jarak SL.\n"
+            f'Balas JSON murni: {{"mode":"TREND_HUNTER"/"SNIPER_SCALPER"/"STANDBY", "act":"LONG"/"SHORT"/"WAIT", "sl": angka_sl, "tp": angka_tp, "r":"alasan singkat"}}'
         )
         dec = tanya_ai(prompt)
-        act, sl_ai, rsn = dec.get("act", "WAIT").upper(), float(dec.get("sl", 0)), dec.get("r", "-")
-        print(f"[AI-SCAN] {sym} @ {live} -> {act} | {rsn}")
+        mode = dec.get("mode", "STANDBY").upper()
+        act = dec.get("act", "WAIT").upper()
+        sl_ai = float(dec.get("sl", 0))
+        tp_ai = float(dec.get("tp", 0))
+        rsn = dec.get("r", "-")
+        print(f"[AI-SCAN|{mode}] {sym} @ {live} -> {act} | SL:{sl_ai} | TP:{tp_ai} | {rsn}")
 
-        notional = free * 0.35 * lev
-        if act in ["LONG", "SHORT"] and sl_ai > 0 and notional >= 11:
-            if act == "LONG":
-                sl_final = max(live * (1 - max_sl), min(live * (1 - min_sl), sl_ai))
+        notional = free * 0.40 * lev
+        if act in ["LONG", "SHORT"] and sl_ai > 0 and tp_ai > 0 and notional >= 11:
+            # Validasi logis SL & TP serta batas kerugian maksimal darurat (maks 2.5% harga)
+            if act == "LONG" and (sl_ai < live < tp_ai) and ((tp_ai - live) / live >= 0.0025):
+                sl_safe = max(sl_ai, live * 0.975)
+            elif act == "SHORT" and (tp_ai < live < sl_ai) and ((live - tp_ai) / live >= 0.0025):
+                sl_safe = min(sl_ai, live * 1.025)
             else:
-                sl_final = min(live * (1 + max_sl), max(live * (1 + min_sl), sl_ai))
+                print(f"[SKIP-LOGIC] {sym} jarak TP/SL AI tidak memenuhi syarat bersih di atas fee.")
+                continue
 
             qty = float(ex.amount_to_precision(sym, notional / live))
             ex.create_order(sym, 'market', 'buy' if act == 'LONG' else 'sell', qty, None, {'positionSide': act})
-            sl_set = set_sl(sym, act.lower(), qty, sl_final)
-            log(f"AI ENTRY {act} {sym} Qty:{qty} @ {live} | SL:{sl_set} | {rsn}")
+            sl_set, tp_set = pasang_bracket(sym, act.lower(), qty, sl_safe, tp_ai)
+            log(f"AI ENTRY [{mode}] {act} {sym} Qty:{qty} @ {live} | SL:{sl_set} | TP:{tp_set} | {rsn}")
             return
 
 if __name__ == "__main__":
