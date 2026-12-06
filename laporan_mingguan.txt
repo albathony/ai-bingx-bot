@@ -3,3 +3,4 @@
 [06/12 10:11 WIB] AI ENTRY [TREND_HUNTER] LONG BTC/USDT:USDT Qty:0.0009 @ 44198.3 | SL:43740.0 | TP:45100.0 | Tren 1h dan 2h bullish kuat dengan volume lonjakan signifikan menembus resistance, didukung momentum positif Binance post-quantum upgrade.
 [06/12 10:21 WIB] AI ENTRY [TREND_HUNTER] LONG BTC/USDT:USDT Qty:0.0009 @ 44128.3 | SL:43680.0 | TP:45010.0 | Tren 1h & 2h bullish kuat dengan volume besar, menembus resistance sebelumnya, momentum lanjut.
 [06/12 10:25 WIB] AI BRACKET UPDATE LONG BTC/USDT:USDT | SL:44095.1 | TP:44756.5 | Profit sudah +0.84% (ROI +4.21%), geser SL ke harga entry (Break-Even) untuk mengamankan modal dari risiko balik arah sekaligus menjaga posisi di mode TREND_HUNTER.
+[06/12 10:31 WIB] AI BRACKET UPDATE LONG BTC/USDT:USDT | SL:44100.0 | TP:44756.5 | Profit aktif +0.89% (ROI +4.46%), geser SL di atas entry dan fee untuk kunci profit mengamankan posisi jelang TP.
