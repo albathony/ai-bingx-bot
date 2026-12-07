@@ -15,10 +15,10 @@ ex = ccxt.bingx({
 ai = genai.Client(api_key=os.environ.get("GEMINI_API_KEY"))
 WIB = timezone(timedelta(hours=7))
 
-# [Leverage, Min_SL_Pct, Base_Max_SL_Pct]
+# [Leverage, Min_SL_Pct, Max_SL_Pct]
 CFG = {
-    "BTC/USDT:USDT":      [5, 0.005, 0.018],
-    "1000PEPE/USDT:USDT": [4, 0.008, 0.028]
+    "BTC/USDT:USDT":      [5, 0.008, 0.025],
+    "1000PEPE/USDT:USDT": [4, 0.012, 0.035]
 }
 
 def log(msg):
@@ -40,26 +40,20 @@ def aman_api(fn, *args, **kwargs):
                 raise e
             time.sleep(2.5 * (i + 1))
 
-def baca_memori_log(n=5):
-    if not os.path.exists("laporan_mingguan.txt"):
-        return "Belum ada riwayat transaksi."
-    lines = [l.strip() for l in open("laporan_mingguan.txt", encoding="utf-8").readlines() if l.strip()]
-    return " || ".join(lines[-n:]) if lines else "Belum ada riwayat transaksi."
-
 def get_df(sym, tf):
-    ohlcv = aman_api(ex.fetch_ohlcv, sym, tf, limit=45)
+    ohlcv = aman_api(ex.fetch_ohlcv, sym, tf, limit=50)
     df = pd.DataFrame(ohlcv, columns=['ts', 'o', 'h', 'l', 'c', 'v'])
-    for p in (6, 12, 24):
+    df['ema20'] = df['c'].ewm(span=20, adjust=False).mean()
+    df['ema50'] = df['c'].ewm(span=50, adjust=False).mean()
+    for p in (12, 24):
         d = df['c'].diff()
         df[f'r{p}'] = 100 - (100 / (1 + d.where(d > 0, 0).ewm(alpha=1/p).mean() / (-d.where(d < 0, 0)).ewm(alpha=1/p).mean().replace(0, np.nan)))
-    tr = pd.concat([df['h'] - df['l'], (df['h'] - df['c'].shift()).abs(), (df['l'] - df['c'].shift()).abs()], axis=1).max(axis=1)
-    df['atr_pct'] = tr.rolling(14).mean() / df['c']
     return df
 
-def hitung_sr(df):
-    s1 = round(float(df['l'].tail(40).min()), 7)
-    r1 = round(float(df['h'].tail(40).max()), 7)
-    return s1, r1
+def cari_swing(df):
+    swing_low = round(float(df['l'].tail(12).min()), 7)
+    swing_high = round(float(df['h'].tail(12).max()), 7)
+    return swing_low, swing_high
 
 def sapu_bersih_order(sym):
     try:
@@ -85,7 +79,7 @@ def cek_riwayat_tertutup(sym):
             info = t.get('info', {})
             pnl = float(info.get('realisedPnl') or info.get('realizedPnl') or info.get('profit') or 0)
             if pnl != 0 and tid not in sudah:
-                status = "PROFIT SERVER" if pnl > 0 else "SL HIT SERVER"
+                status = "PROFIT TREN SELESAI" if pnl > 0 else "TREN PATAH (SL)"
                 log(f"{status} [{sym}] ID:{tid} | PnL Bersih: {pnl:+.4f} USDT")
                 sudah += tid
     except Exception:
@@ -103,11 +97,11 @@ def ambil_berita_terbaru():
             hasil.extend(judul)
         except Exception:
             pass
-    return " | ".join(hasil[:5]) if hasil else "Tidak ada berita baru diambil"
+    return " | ".join(hasil[:5]) if hasil else "Tidak ada berita baru"
 
 def tanya_ai(prompt):
     berita = ambil_berita_terbaru()
-    prompt_lengkap = f"BERITA KRIPTO TERBARU: {berita}\n\n{prompt}"
+    prompt_lengkap = f"BERITA KRIPTO TERKINI: {berita}\n\n{prompt}"
     for model_name in ("gemini-3.5-flash-lite", "gemini-3.6-flash"):
         try:
             res = ai.models.generate_content(
@@ -140,15 +134,14 @@ def set_sl(sym, side, qty, pr):
         return sp
     except Exception as e:
         if "109420" in str(e) or "not exist" in str(e):
-            print(f"[INFO] Posisi {sym} sudah tertutup otomatis sebelum SL baru terpasang.")
+            print(f"[INFO] Posisi {sym} sudah tertutup otomatis.")
             return 0.0
         raise e
 
 def run():
     pos_list = [p for p in aman_api(ex.fetch_positions, list(CFG.keys())) if float(p.get('contracts', 0)) > 0]
-    memori = baca_memori_log(5)
 
-    # 1. KELOLA POSISI AKTIF (MENTALITAS TENANG DI CRONJOB 5 MENIT)
+    # 1. TAHAN POSISI & KAWAL GELOMBANG TREN SAMPAI PATAH (LALU SIAP BALIK ARAH)
     if pos_list:
         p = pos_list[0]
         sym, side, qty, entry = p['symbol'], p['side'], float(p['contracts']), float(p['entryPrice'])
@@ -156,128 +149,119 @@ def run():
             if k != sym:
                 sapu_bersih_order(k)
 
-        lev, min_sl, base_max_sl = CFG[sym]
-        df5, df15 = get_df(sym, "5m"), get_df(sym, "15m")
-        df1h, df2h = get_df(sym, "1h"), get_df(sym, "2h")
-        s1_15, r1_15 = hitung_sr(df15)
-        s1_1h, r1_1h = hitung_sr(df1h)
+        lev, min_sl, max_sl = CFG[sym]
+        df15, df1h, df2h = get_df(sym, "15m"), get_df(sym, "1h"), get_df(sym, "2h")
+        sw_low_15, sw_high_15 = cari_swing(df15)
+        sw_low_1h, sw_high_1h = cari_swing(df1h)
 
-        live = float(df5.iloc[-1]['c'])
+        live = float(df15.iloc[-1]['c'])
         pnl_pct = ((live - entry) / entry if side == 'long' else (entry - live) / entry) * 100
         roi_pct = pnl_pct * lev
         cur_sl = get_active_sl(sym)
 
-        atr_15m = float(df15.iloc[-1]['atr_pct'])
-        dyn_max_sl = min(0.032, max(base_max_sl, atr_15m * 2.0))
-
         if cur_sl == 0:
-            sl_wajib = entry * (1 - dyn_max_sl) if side == 'long' else entry * (1 + dyn_max_sl)
+            sl_wajib = entry * (1 - max_sl) if side == 'long' else entry * (1 + max_sl)
             cur_sl = set_sl(sym, side, qty, sl_wajib)
             if cur_sl == 0:
                 return
-            print(f"[INIT-SL] SL dipasang: {cur_sl}")
+            print(f"[INIT-SL] Batas patah tren awal dipasang: {cur_sl}")
 
-        # Pengawal Trailing Bot bertahap
-        if 0.30 <= pnl_pct < 0.70:
-            be_sl = entry * 1.0015 if side == 'long' else entry * 0.9985
-            if (side == 'long' and be_sl > cur_sl) or (side == 'short' and (cur_sl == 0 or be_sl < cur_sl)):
-                new_sl = set_sl(sym, side, qty, be_sl)
-                if new_sl > 0:
-                    cur_sl = new_sl
-                    print(f"[BREAK-EVEN] {sym} ROI {roi_pct:+.2f}% -> SL diamankan ke {cur_sl}")
-        elif pnl_pct >= 0.70:
-            swing_15m = float(df15.tail(3)['l'].min()) if side == 'long' else float(df15.tail(3)['h'].max())
-            target_sl = max(entry * 1.0035, swing_15m * 0.9985) if side == 'long' else min(entry * 0.9965, swing_15m * 1.0015)
-            if (side == 'long' and target_sl > cur_sl) or (side == 'short' and (cur_sl == 0 or target_sl < cur_sl)):
-                new_sl = set_sl(sym, side, qty, target_sl)
-                if new_sl > 0:
-                    cur_sl = new_sl
-                    print(f"[TRAILING-BOT] {sym} ROI {roi_pct:+.2f}% -> SL dikawal ke {cur_sl}")
+        if pnl_pct >= 0.80:
+            if side == 'long':
+                new_swing_sl = max(entry * 1.0020, sw_low_1h * 0.998)
+                if new_swing_sl > cur_sl and new_swing_sl < live * 0.995:
+                    res_sl = set_sl(sym, side, qty, new_swing_sl)
+                    if res_sl > 0:
+                        cur_sl = res_sl
+                        print(f"[SWING-TRAIL] {sym} ROI {roi_pct:+.2f}% -> SL dikawal di bawah lembah 1h: {cur_sl}")
+            else:
+                new_swing_sl = min(entry * 0.9980, sw_high_1h * 1.002)
+                if (cur_sl == 0 or new_swing_sl < cur_sl) and new_swing_sl > live * 1.005:
+                    res_sl = set_sl(sym, side, qty, new_swing_sl)
+                    if res_sl > 0:
+                        cur_sl = res_sl
+                        print(f"[SWING-TRAIL] {sym} ROI {roi_pct:+.2f}% -> SL dikawal di atas puncak 1h: {cur_sl}")
 
         prompt = (
-            f"Kamu Master Quant Trader yang SANGAT TENANG dan SABAR untuk {sym} ({lev}x). "
-            f"Kamu dibangunkan setiap 5 menit HANYA untuk memantau tren besar dan menggeser SL—BUKAN untuk panik!\n"
-            f"MEMORI 5 LOG TERAKHIR: {memori}\n"
-            f"1. PETA UTAMA 2h: {df2h.tail(4)[['o','h','l','c','v','r6','r12']].round(6).to_dict('records')} | "
-            f"1h (S1:{s1_1h}, R1:{r1_1h}): {df1h.tail(4)[['o','h','l','c','v','r6','r12','r24']].round(6).to_dict('records')}\n"
-            f"2. KONTEKS 15m (S1:{s1_15}, R1:{r1_15}): {df15.tail(5)[['o','h','l','c','v','r6','r12']].round(6).to_dict('records')} | "
-            f"Riak 5m: {df5.tail(4)[['o','h','l','c','v','r6']].round(6).to_dict('records')}\n"
+            f"Kamu Trend Reversal & Continuation Trader untuk {sym} ({lev}x). ATURAN MUTLAK: TAHAN TREN SAMPAI PATAH!\n"
+            f"TREN BESAR 2h: {df2h.tail(5)[['o','h','l','c','ema20','ema50','r12']].round(6).to_dict('records')}\n"
+            f"TREN UTAMA 1h (Lembah:{sw_low_1h}, Puncak:{sw_high_1h}): {df1h.tail(5)[['o','h','l','c','ema20','ema50','r12']].round(6).to_dict('records')}\n"
+            f"STRUKTUR 15m (Lembah:{sw_low_15}, Puncak:{sw_high_15}): {df15.tail(5)[['o','h','l','c','ema20','r12']].round(6).to_dict('records')}\n"
             f"POSISI AKTIF: {side.upper()} | Entry:{entry} | Live:{live} | PnL:{pnl_pct:+.2f}% (ROI:{roi_pct:+.2f}%) | SL Aktif:{cur_sl}.\n"
-            f"MENTALITAS & ATURAN WAJIB:\n"
-            f"- Goyangan 1-2 candle merah/hijau di 5m adalah NAPAS PASAR yang wajar. JANGAN PANIK dan JANGAN memotong profit kecil di bawah +1% ROI!\n"
-            f"- Percayakan perlindungan kerugian sepenuhnya pada SL yang sudah terpasang di server. Jangan lakukan cut-loss impulsif saat tren 15m & 1h belum patah.\n"
-            f"- 'HOLD': Pilihan UTAMA selama arah 15m, 1h, dan 2h masih searah dengan posisi kita. Biarkan profit tumbuh lebar (+1.5% hingga +5%+ ROI)!\n"
-            f"- 'TRAIL': Geser SL ke bawah swing low 15m terbaru untuk mengunci keuntungan yang sudah berjalan.\n"
-            f"- 'CLOSE': HANYA dilakukan jika keuntungan sudah matang dan harga menabrak tembok Resistance/Support kuat 1h dengan penolakan ekstrem, ATAU tren 1h/2h benar-benar berbalik arah secara utuh.\n"
-            f"Balas JSON dengan kunci: analisis_tenang, act (HOLD/TRAIL/CLOSE), sl (angka_sl_baru_atau_0), r (alasan_singkat)"
+            f"INSTRUKSI:\n"
+            f"- JANGAN menutup posisi karena koreksi 1-2 candle! Biarkan gelombang bekerja sampai struktur patah.\n"
+            f"- 'HOLD': Wajib dipilih selama struktur Higher Low (Long) atau Lower High (Short) di 1h/2h belum patah.\n"
+            f"- 'REVERSE': Jika struktur tren lama benar-benar PATAH (candle 15m/1h menembus dan menutup di luar lembah/puncak kunci dan memotong EMA20 berlawanan arah), tutup posisi lama dan LANGSUNG BALIK ARAH!\n"
+            f"Balas JSON: act (HOLD/REVERSE), sl_baru (angka_sl_jika_reverse_atau_0), r (alasan_singkat)"
         )
         dec = tanya_ai(prompt)
-        act, n_sl, rsn = dec.get("act", "HOLD").upper(), float(dec.get("sl", 0)), dec.get("r", "-")
-        print(f"[AI-TENANG-EXIT] {sym} (ROI {roi_pct:+.2f}%) -> {act} | {rsn}")
+        act, n_sl, rsn = dec.get("act", "HOLD").upper(), float(dec.get("sl_baru", 0)), dec.get("r", "-")
+        print(f"[TREND-GUARD] {sym} (ROI {roi_pct:+.2f}%) -> {act} | {rsn}")
 
-        if act == "CLOSE":
+        if act == "REVERSE":
             cek_ulang = [x for x in aman_api(ex.fetch_positions, [sym]) if float(x.get('contracts', 0)) > 0]
             if not cek_ulang:
                 return
             sapu_bersih_order(sym)
             try:
                 aman_api(ex.create_order, sym, 'market', 'sell' if side == 'long' else 'buy', qty, None, {'positionSide': side.upper()})
-                log(f"AI PANEN/EXIT {side.upper()} {sym} @ {live} (ROI {roi_pct:+.2f}%) | {rsn}")
+                log(f"TREN PATAH TUTUP {side.upper()} {sym} @ {live} (ROI {roi_pct:+.2f}%) | {rsn}")
+
+                new_side = 'SHORT' if side == 'long' else 'LONG'
+                bal = aman_api(ex.fetch_balance)['USDT']
+                free = float(bal['free'])
+                notional = free * 0.35 * lev
+                if notional >= 11:
+                    new_qty = float(ex.amount_to_precision(sym, notional / live))
+                    if new_side == "LONG":
+                        sl_final = max(live * (1 - max_sl), min(live * (1 - min_sl), n_sl if n_sl > 0 else sw_low_1h * 0.998))
+                    else:
+                        sl_final = min(live * (1 + max_sl), max(live * (1 + min_sl), n_sl if n_sl > 0 else sw_high_1h * 1.002))
+                    aman_api(ex.create_order, sym, 'market', 'buy' if new_side == 'LONG' else 'sell', new_qty, None, {'positionSide': new_side})
+                    sl_set = set_sl(sym, new_side.lower(), new_qty, sl_final)
+                    log(f"BALIK ARAH {new_side} {sym} Qty:{new_qty} @ {live} | Batas Patah SL:{sl_set} | {rsn}")
             except Exception as e:
                 if "109420" not in str(e):
                     raise e
-        elif n_sl > 0:
-            if (side == 'long' and live * (1 - dyn_max_sl) <= n_sl <= live * (1 - min_sl * 0.5) and n_sl > cur_sl) or \
-               (side == 'short' and live * (1 + min_sl * 0.5) <= n_sl <= live * (1 + dyn_max_sl) and (cur_sl == 0 or n_sl < cur_sl)):
-                set_sl(sym, side, qty, n_sl)
         return
 
-    # 2. CARI PELUANG (DUEL SKOR BTC VS 1000PEPE - BEBAS TANPA BATASAN KAKU)
+    # 2. CARI PELUANG MASUK: PATAH TREN LAMA (REVERSAL) ATAU PANTULAN TREN SEHAT (CONTINUATION)
     kandidat = []
-    for sym, (lev, min_sl, base_max_sl) in CFG.items():
+    for sym, (lev, min_sl, max_sl) in CFG.items():
         cek_riwayat_tertutup(sym)
         sapu_bersih_order(sym)
 
-        df5, df15 = get_df(sym, "5m"), get_df(sym, "15m")
-        df1h, df2h = get_df(sym, "1h"), get_df(sym, "2h")
-        s1_15, r1_15 = hitung_sr(df15)
-        s1_1h, r1_1h = hitung_sr(df1h)
-        live = float(df5.iloc[-1]['c'])
-        atr_15m = float(df15.iloc[-1]['atr_pct'])
-        dyn_max_sl = min(0.032, max(base_max_sl, atr_15m * 2.0))
+        df15, df1h, df2h = get_df(sym, "15m"), get_df(sym, "1h"), get_df(sym, "2h")
+        sw_low_15, sw_high_15 = cari_swing(df15)
+        sw_low_1h, sw_high_1h = cari_swing(df1h)
+        live = float(df15.iloc[-1]['c'])
 
         prompt = (
-            f"Kamu Master Quant Trader yang TENANG dan CERDAS untuk {sym} ({lev}x). Fee BingX: 0.10%. "
-            f"MEMORI 5 LOG TERAKHIR: {memori}\n"
-            f"1. PETA UTAMA 2h: {df2h.tail(4)[['o','h','l','c','v','r6','r12']].round(6).to_dict('records')} | "
-            f"1h (S1:{s1_1h}, R1:{r1_1h}): {df1h.tail(4)[['o','h','l','c','v','r6','r12','r24']].round(6).to_dict('records')}\n"
-            f"2. KONFIRMASI 15m (S1:{s1_15}, R1:{r1_15}): {df15.tail(6)[['o','h','l','c','v','r6','r12']].round(6).to_dict('records')} | "
-            f"5m: {df5.tail(5)[['o','h','l','c','v','r6']].round(6).to_dict('records')}\n"
-            f"Harga Live: {live} | Volatilitas ATR 15m: {atr_15m*100:.2f}%.\n"
-            f"ATURAN LOGIKA:\n"
-            f"- Kamu bebas masuk di segala kondisi pasar (breakout resistance/support, pullback tren, maupun reversal) selama arah pergerakan terbaca jelas dan menguntungkan setelah dipotong fee 0.10%.\n"
-            f"- Baca peta besar 2h & 1h dulu sebelum 15m/5m. Jangan sekadar mengekor 1 warna candle!\n"
-            f"- Hukum Major Breakout: Jika 1h/2h baru menjebol batas atas, penurunan tipis setelahnya adalah profit taking (cari LONG di support, JANGAN SHORT!).\n"
-            f"- Evaluasi anatomi 5 candle beruntun: Bedakan badan candle tebal + volume naik (lanjut tren) vs badan mengecil + sumbu panjang di Resistance/Support (balik arah).\n"
-            f"- Targetkan ruang profit bersih minimal +1.5% s/d +5%+ ROI agar tidak hanya menang tipis. Beri nilai 'skor' (1-100).\n"
-            f"Balas JSON dengan kunci: analisis_struktur, act (LONG/SHORT/WAIT), skor (1-100), sl (angka), r (alasan_singkat)"
+            f"Kamu Trend Reversal & Continuation Trader untuk {sym} ({lev}x).\n"
+            f"TREN BESAR 2h: {df2h.tail(5)[['o','h','l','c','ema20','ema50','r12']].round(6).to_dict('records')}\n"
+            f"TREN UTAMA 1h (Lembah:{sw_low_1h}, Puncak:{sw_high_1h}): {df1h.tail(5)[['o','h','l','c','ema20','ema50','r12']].round(6).to_dict('records')}\n"
+            f"KONFIRMASI 15m (Lembah:{sw_low_15}, Puncak:{sw_high_15}): {df15.tail(6)[['o','h','l','c','ema20','r12']].round(6).to_dict('records')}\n"
+            f"Harga Live: {live}.\n"
+            f"DUA SYARAT MASUK (Pilih salah satu yang paling kuat):\n"
+            f"1. PATAH TREN LAMA (BREAK OF STRUCTURE / REVERSAL): Jika tren turun sebelumnya baru patah (harga menjebol puncak pantulan terakhir & menutup di atas EMA20 15m/1h) -> masuk 'LONG'. Jika tren naik baru patah (menjebol lembah terakhir & menutup di bawah EMA20 15m/1h) -> masuk 'SHORT'.\n"
+            f"2. LANJUT TREN SEHAT (PULLBACK): Jika gelombang 1h & 2h sedang tren naik/turun bersih (belum terlalu jenuh) dan harga baru memantul dari EMA20 -> ikut searah tren.\n"
+            f"- 'WAIT': Jika harga masih terjebak sideways atau berada di ujung ekstrem yang sudah terlalu jauh dari EMA20.\n"
+            f"- Letakkan 'sl' tepat di luar titik patah struktur (di bawah Lembah untuk Long, di atas Puncak untuk Short).\n"
+            f"Balas JSON: act (LONG/SHORT/WAIT), skor (1-100), sl (angka), r (alasan_singkat)"
         )
         dec = tanya_ai(prompt)
         act = dec.get("act", "WAIT").upper()
         skor = int(dec.get("skor", 0))
         sl_ai = float(dec.get("sl", 0))
         rsn = dec.get("r", "-")
-        print(f"[AI-SCAN] {sym} @ {live} -> {act} | Skor:{skor} | {rsn}")
+        print(f"[TREND-SCAN] {sym} @ {live} -> {act} | Skor:{skor} | {rsn}")
 
-        if act in ["LONG", "SHORT"] and sl_ai > 0 and skor >= 70:
-            kandidat.append({
-                "sym": sym, "lev": lev, "min_sl": min_sl, "dyn_max_sl": dyn_max_sl,
-                "live": live, "act": act, "skor": skor, "sl_ai": sl_ai, "rsn": rsn
-            })
+        if act in ["LONG", "SHORT"] and sl_ai > 0 and skor >= 75:
+            kandidat.append({"sym": sym, "lev": lev, "min_sl": min_sl, "max_sl": max_sl, "live": live, "act": act, "skor": skor, "sl_ai": sl_ai, "rsn": rsn})
 
     if kandidat:
         best = max(kandidat, key=lambda x: x["skor"])
-        sym, lev, min_sl, dyn_max_sl = best["sym"], best["lev"], best["min_sl"], best["dyn_max_sl"]
+        sym, lev, min_sl, max_sl = best["sym"], best["lev"], best["min_sl"], best["max_sl"]
         live, act, sl_ai, rsn, skor = best["live"], best["act"], best["sl_ai"], best["rsn"], best["skor"]
 
         bal = aman_api(ex.fetch_balance)['USDT']
@@ -292,15 +276,15 @@ def run():
                 pass
 
             if act == "LONG":
-                sl_final = max(live * (1 - dyn_max_sl), min(live * (1 - min_sl), sl_ai))
+                sl_final = max(live * (1 - max_sl), min(live * (1 - min_sl), sl_ai))
             else:
-                sl_final = min(live * (1 + dyn_max_sl), max(live * (1 + min_sl), sl_ai))
+                sl_final = min(live * (1 + max_sl), max(live * (1 + min_sl), sl_ai))
 
             qty = float(ex.amount_to_precision(sym, notional / live))
             side_ord = 'buy' if act == 'LONG' else 'sell'
             aman_api(ex.create_order, sym, 'market', side_ord, qty, None, {'positionSide': act})
             sl_set = set_sl(sym, act.lower(), qty, sl_final)
-            log(f"AI ENTRY {act} [Skor:{skor}] {sym} Qty:{qty} @ {live} | SL:{sl_set} | {rsn}")
+            log(f"MASUK {act} [Skor:{skor}] {sym} Qty:{qty} @ {live} | Batas Patah SL:{sl_set} | {rsn}")
 
 if __name__ == "__main__":
     run()
