@@ -47,3 +47,4 @@
 [07/12 07:41 WIB] AI ENTRY LONG [TREND_HUNTER|Skor:85] 1000PEPE/USDT:USDT Qty:8947.0 @ 0.0035591 | SL:0.003495 | Breakout terkonfirmasi pada time frame 1h/2h dengan volume kuat. Pullback tipis di 15m dimanfaatkan untuk entry LONG mengikuti tren utama, potensi R:R > 1.8x melampaui fee.
 [07/12 11:11 WIB] MASUK LONG [Skor:85] BTC/USDT:USDT Qty:0.0008 @ 47180.2 | Batas Patah SL:46000.7 | Tren naik kuat di 1h dan 2h, harga memantul sehat di atas EMA20 dengan konfirmasi struktur breakout.
 [08/12 16:01 WIB] SKIP BTC/USDT:USDT: Rentang candle ekstrem (518.5000000 > 2.2x ATR).
+[08/12 16:06 WIB] SKIP BTC/USDT:USDT: Rentang candle ekstrem (518.5000000 > 2.2x ATR).
