@@ -1,54 +1,14 @@
-
-[06/12 10:06 WIB] AI ENTRY [SNIPER_SCALPER] LONG BTC/USDT:USDT Qty:0.0009 @ 43706.2 | SL:43350.0 | TP:43950.0 | 1h dan 2h menunjukkan kenaikan bertahap, 5m dan 15m membentuk ayunan bersih di atas fee BingX dengan support kuat di area 43600.
-[06/12 10:11 WIB] AI ENTRY [TREND_HUNTER] LONG BTC/USDT:USDT Qty:0.0009 @ 44198.3 | SL:43740.0 | TP:45100.0 | Tren 1h dan 2h bullish kuat dengan volume lonjakan signifikan menembus resistance, didukung momentum positif Binance post-quantum upgrade.
-[06/12 10:21 WIB] AI ENTRY [TREND_HUNTER] LONG BTC/USDT:USDT Qty:0.0009 @ 44128.3 | SL:43680.0 | TP:45010.0 | Tren 1h & 2h bullish kuat dengan volume besar, menembus resistance sebelumnya, momentum lanjut.
-[06/12 10:25 WIB] AI BRACKET UPDATE LONG BTC/USDT:USDT | SL:44095.1 | TP:44756.5 | Profit sudah +0.84% (ROI +4.21%), geser SL ke harga entry (Break-Even) untuk mengamankan modal dari risiko balik arah sekaligus menjaga posisi di mode TREND_HUNTER.
-[06/12 10:31 WIB] AI BRACKET UPDATE LONG BTC/USDT:USDT | SL:44100.0 | TP:44756.5 | Profit aktif +0.89% (ROI +4.46%), geser SL di atas entry dan fee untuk kunci profit mengamankan posisi jelang TP.
-[06/12 11:06 WIB] AI ENTRY [SNIPER_SCALPER] LONG 1000PEPE/USDT:USDT Qty:10680.0 @ 0.0030407 | SL Tunggal:0.0030103 | Ayunan 5m/15m aktif dengan ruang gerak bersih melampaui biaya BingX dan ATR 0.88% mendukung scalping momentum naik.
-[06/12 11:51 WIB] AI LIMIT ENTRY [TREND_HUNTER] LONG 1000PEPE/USDT:USDT Qty:10645.0 @ 0.00307 (Diskon Pullback) | Breakout kuat pada timeframe 1h/2h dengan volume masif dan ruang gerak bersih melewati biaya transaksi BingX.
-[06/12 11:56 WIB] AI ENTRY [SNIPER_SCALPER] LONG 1000PEPE/USDT:USDT Qty:10647.0 @ 0.0030693 | SL Tunggal:0.003038 | Volume lonjakan 5m solid dengan ayunan harga melewati ambang bersih fee BingX (>0.30%), struktur RSI murni mendukung momentum naik jangka pendek.
-[06/12 12:31 WIB] AI LIMIT ENTRY [TREND_HUNTER] LONG 1000PEPE/USDT:USDT Qty:10687.0 @ 0.0030919 (Diskon Pullback) | Breakout kuat pada timeframe 1h/2h, RSI sehat, ruang gerak bersih memenuhi syarat >0.30% dengan leverage 4x.
-[06/12 12:36 WIB] AI LIMIT ENTRY [TREND_HUNTER] LONG 1000PEPE/USDT:USDT Qty:10651.0 @ 0.0031022 (Diskon Pullback) | Tren 1h dan 2h bullish kuat, volume besar, didukung momentum positif berita crypto global, ruang gerak bersih memenuhi syarat.
-[06/12 12:41 WIB] AI LIMIT ENTRY [TREND_HUNTER] LONG 1000PEPE/USDT:USDT Qty:10665.0 @ 0.0030983 (Diskon Pullback) | Breakout kuat pada timeframe 1h/2h dengan volume tinggi dan RSI menunjukkan momentum bullish yang stabil.
-[06/12 13:56 WIB] AI LIMIT ENTRY [SNIPER_SCALPER] SHORT BTC/USDT:USDT Qty:0.0009 @ 43713.9 (Diskon Pullback) | Tekanan jual kuat mendominasi timeframe kecil 5m-15m setelah breakdown dari 44000. Ruang gerak bersih > 0.35%, ambil posisi short dengan SL ketat 0.57% di atas resisten terdekat.
-[06/12 14:16 WIB] AI LIMIT ENTRY [TREND_HUNTER] LONG 1000PEPE/USDT:USDT Qty:10570.0 @ 0.0031922 (Diskon Pullback) | Strong bullish momentum across 1h and 2h charts with high volume surge, clean breakout above resistance, net profit space exceeds fee threshold with 4x leverage.
-[06/12 15:16 WIB] AI TRAIL SL SHORT 1000PEPE/USDT:USDT -> 0.0031522 | Tren 15m/1h menunjukkan tekanan jual setelah menyentuh area dekat resistance, posisi SHORT profit tipis, geser SL ke swing high lokal 5m untuk mengamankan risiko.
-[06/12 15:19 WIB] AI TRAIL SL SHORT 1000PEPE/USDT:USDT -> 0.003118 | Posisi Short sedang profit dan membentuk lower low baru pada timeframe 5m. Menggeser SL untuk mengunci keuntungan dan meminimalkan risiko.
-[06/12 15:26 WIB] AI TRAIL SL SHORT 1000PEPE/USDT:USDT -> 0.0031522 | Tren 5m dan 15m menunjukkan penurunan lanjutan setelah gagal menembus resistance, geser SL ke swing high terbaru (0.0031522) untuk mengunci profit secara ketat.
-[06/12 15:31 WIB] AI TRAIL SL SHORT 1000PEPE/USDT:USDT -> 0.003135 | Tren 15m/1h menunjukkan tekanan jual berlanjut setelah rejection di resistance, posisi SHORT untung dan SL digeser lebih ketat ke bawah swing high lokal untuk mengunci profit.
-[06/12 16:16 WIB] AI TRAIL SL LONG 1000PEPE/USDT:USDT -> 0.0031052 | Tren 5m menunjukkan pemulihan kuat dengan volume tinggi dari support lokal, geser SL ke swing low 15m terbaru di 0.0031052 untuk mengunci profit dan membiarkan posisi LONG berjalan menuju resistance 15m di 0.0032106.
-[06/12 19:36 WIB] AI MARKET ENTRY LONG [TREND_HUNTER] BTC/USDT:USDT Qty:0.0008 @ 46257.4 | SL:45630.0 | Breakout kuat menembus resistance 45775 dengan volume tinggi di timeframe 1h dan 15m, RSI belum jenuh beli ekstrem. Momentum bullish mendominasi.
-[06/12 20:01 WIB] AI MARKET ENTRY LONG [TREND_HUNTER] BTC/USDT:USDT Qty:0.0009 @ 46306.8 | SL:45800.0 | Breakout kuat dari area konsolidasi harian menuju resisten 47288, tren 1h & 2h bullish didukung volume tinggi, ruang profit lebar.
-[06/12 20:11 WIB] AI MARKET ENTRY LONG [TREND_HUNTER] BTC/USDT:USDT Qty:0.0009 @ 46591.2 | SL:45800.0 | Breakout kuat di atas resistance sebelumnya dengan volume tinggi pada tf besar, tren 1h dan 2h searah bullish, RSI masih di area sehat dan belum jenuh beli.
-[06/12 20:21 WIB] AI MARKET ENTRY LONG [TREND_HUNTER] BTC/USDT:USDT Qty:0.0009 @ 46642.5 | SL:46150.0 | Breakout kuat di timeframe 1h dengan volume tinggi menuju area R1, struktur harga bullish mendominasi.
-[06/12 20:41 WIB] AI MARKET ENTRY SHORT [TREND_HUNTER] BTC/USDT:USDT Qty:0.0008 @ 45960.2 | SL:46600.0 | Breakdown tajam dari resistance dengan volume besar 366.17 BTC, menembus bawah support dekat 44695.9 secara implisit, momentum berlanjut turun ke S1.
-[06/12 20:56 WIB] AI MARKET ENTRY LONG [TREND_HUNTER] BTC/USDT:USDT Qty:0.0008 @ 46108.8 | SL:45650.0 | Breakout struktur 1h valid dengan volume tinggi, tren impulsif naik setelah koreksi sehat tertahan di atas S_dekat, r_reward memenuhi syarat > 1.8x.
-[06/12 21:36 WIB] AI MARKET ENTRY LONG [TREND_HUNTER] BTC/USDT:USDT Qty:0.0008 @ 46395.4 | SL:45750.0 | Volume lonjakan kuat pada timeframe kecil dan menengah setelah retest support dekat, menunjukkan momentum bullish berlanjut menuju target resistance atas.
-[06/12 21:56 WIB] AI MARKET ENTRY SHORT [SNIPER_SCALPER] BTC/USDT:USDT Qty:0.0008 @ 45946.1 | SL:46470.5 | Harga terpental dari area resistance lokal setelah gagal bertahan di atas 46400, momentum 15m menunjukkan tekanan jual dengan volume yang mulai meningkat menuju support terdekat S_dekat 44826.4, rrs terpenuhi.
-[06/12 22:11 WIB] AI MARKET ENTRY LONG [TREND_HUNTER] BTC/USDT:USDT Qty:0.0008 @ 46115.6 | SL:45650.0 | Volume meningkat, harga memantul dari S_dekat (44826.4) dan bertahan di atas 46000, struktur 15m/1h menunjukkan momentum bullish berkelanjutan menuju R1 (47288.0).
-[06/12 22:36 WIB] AI MARKET LONG BTC/USDT:USDT Qty:0.0008 @ 46752.3 | SL:46100.0 | Momentum impulsif bullish 15m/1h berlanjut setelah memantul kuat dari support 46000. SL dipasang di bawah swing low 15m dengan R:R > 1.8x.
-[07/12 02:11 WIB] AI LIMIT LONG [TREND_HUNTER] BTC/USDT:USDT Qty:0.0008 @ 46040.0 | SL:0.0 | Memanfaatkan area retest di atas support 46000 dalam struktur tren naik 1h/2h, RR memenuhi syarat > 1.8x menuju target resistance atas.
-[07/12 02:16 WIB] AI LIMIT LONG [TREND_HUNTER] BTC/USDT:USDT Qty:0.0008 @ 46040.0 | SL:0.0 | Memanfaatkan area retest di atas support 46000 dalam struktur tren naik 1h/2h, RR memenuhi syarat > 1.8x menuju target resistance R1 (47288.0).
-[07/12 02:21 WIB] AI LIMIT LONG [TREND_HUNTER] BTC/USDT:USDT Qty:0.0008 @ 45950.0 | SL:0.0 | Memanfaatkan area retest di atas support psikologis 46000 dalam struktur tren naik 1h/2h, R:R memenuhi syarat > 1.8x menuju target resistance R1 (47288.0).
-[07/12 02:25 WIB] AI LIMIT LONG [TREND_HUNTER] BTC/USDT:USDT Qty:0.0008 @ 45930.0 (Target SL:45450.0) | Memanfaatkan area retest di atas support 15m 45919.4 dalam struktur tren naik 1h, RSI oversold pendek, R:R memenuhi syarat > 1.8x menuju target resistance atas.
-[07/12 02:31 WIB] AI LIMIT LONG [TREND_HUNTER] BTC/USDT:USDT Qty:0.0006 @ 46020.0 (Target SL:45450.0) | Memanfaatkan area retest di atas support 45919.4 dalam struktur tren naik 1h, R:R memenuhi syarat > 1.8x menuju target resistance 47288.0.
-[07/12 02:36 WIB] AI LIMIT LONG [TREND_HUNTER] BTC/USDT:USDT Qty:0.0006 @ 46020.0 (Target SL:45450.0) | Memanfaatkan area retest di atas support 45919.4 dalam struktur tren naik 1h, R:R memenuhi syarat > 1.8x menuju target resistance 47288.0.
-[07/12 02:40 WIB] AI LIMIT LONG [TREND_HUNTER] BTC/USDT:USDT Qty:0.0006 @ 45950.0 (Target SL:45450.0) | Memanfaatkan area retest di atas support 15m 45919.4 dalam struktur tren naik 1h, R:R memenuhi syarat > 1.8x menuju target resistance 47288.0.
-[07/12 02:46 WIB] AI LIMIT LONG [TREND_HUNTER] 1000PEPE/USDT:USDT Qty:7173.0 @ 0.00348 (Target SL:0.00342) | Memanfaatkan area retest di atas support 15m 0.003472 dalam struktur tren naik 1h, R:R memenuhi syarat menuju target resistance atas.
-[07/12 02:51 WIB] AI ENTRY LONG [TREND_HUNTER|Skor:85] BTC/USDT:USDT Qty:0.0006 @ 46537.4 | SL:45950.0 | Breakout lanjutan di atas support 15m dengan volume konfirmasi yang kuat pada struktur tren naik 1h.
-[07/12 03:21 WIB] AI ENTRY LONG [TREND_HUNTER|Skor:82] BTC/USDT:USDT Qty:0.0008 @ 46552.8 | SL:45950.0 | Memanfaatkan area retest di atas support 15m dalam struktur tren naik 1h/2h, R:R > 1.8x menuju target resistance 47288.0.
-[07/12 03:56 WIB] AI ENTRY LONG [TREND_HUNTER|Skor:84] BTC/USDT:USDT Qty:0.0008 @ 46705.9 | SL:46243.2 | Memanfaatkan area retest di atas support 15m/1h dalam struktur tren naik utama, dengan R:R memenuhi syarat > 1.8x menuju target resistance 47288.0.
-[07/12 05:01 WIB] AI ENTRY LONG [TREND_HUNTER|Skor:83] BTC/USDT:USDT Qty:0.0008 @ 46286.3 | SL:45800.0 | Memanfaatkan area retest di atas support kuat 15m/1h dalam struktur tren naik utama, R:R > 1.8x menuju target resistance 47288.0.
-[07/12 05:21 WIB] AI ENTRY LONG [TREND_HUNTER|Skor:86] 1000PEPE/USDT:USDT Qty:9144.0 @ 0.0035221 | SL:0.003465 | Breakout terkonfirmasi di atas resistance 15m dengan volume kuat dalam struktur tren naik 2h/1h. Potensi R:R melampaui target minimum 1.8x menuju target atas.
-[07/12 05:41 WIB] AI ENTRY LONG [TREND_HUNTER|Skor:80] 1000PEPE/USDT:USDT Qty:9071.0 @ 0.0034931 | SL:0.00344 | Memanfaatkan area retest di atas support 15m dalam struktur tren naik 2h, potensi RR memenuhi syarat > 1.8x menuju target resistance.
-[07/12 06:11 WIB] AI ENTRY LONG [TREND_HUNTER|Skor:85] BTC/USDT:USDT Qty:0.0008 @ 46240.3 | SL:45750.0 | Memanfaatkan pantulan terkonfirmasi dari area support kuat 15m/1h dalam struktur tren yang sehat, potensi R:R > 1.8x melampaui fee.
-[07/12 07:06 WIB] AI ENTRY LONG [TREND_HUNTER|Skor:86] 1000PEPE/USDT:USDT Qty:9009.0 @ 0.0035235 | SL:0.00346 | Breakout terkonfirmasi di atas resistance 15m/2h dengan volume kuat dalam struktur tren naik utama. Potensi R:R melampaui target minimum 1.8x menuju target atas di atas fee 0.10%.
-[07/12 07:21 WIB] AI ENTRY LONG [TREND_HUNTER|Skor:88] 1000PEPE/USDT:USDT Qty:8963.0 @ 0.0035521 | SL:0.00349 | Breakout kuat terkonfirmasi pada time frame 1h/2h dengan volume masif, pullback sehat di 15m dimanfaatkan untuk entry LONG mengikuti tren utama, Rr > 1.8x melampaui fee.
-[07/12 07:41 WIB] AI ENTRY LONG [TREND_HUNTER|Skor:85] 1000PEPE/USDT:USDT Qty:8947.0 @ 0.0035591 | SL:0.003495 | Breakout terkonfirmasi pada time frame 1h/2h dengan volume kuat. Pullback tipis di 15m dimanfaatkan untuk entry LONG mengikuti tren utama, potensi R:R > 1.8x melampaui fee.
-[07/12 11:11 WIB] MASUK LONG [Skor:85] BTC/USDT:USDT Qty:0.0008 @ 47180.2 | Batas Patah SL:46000.7 | Tren naik kuat di 1h dan 2h, harga memantul sehat di atas EMA20 dengan konfirmasi struktur breakout.
-[08/12 16:01 WIB] SKIP BTC/USDT:USDT: Rentang candle ekstrem (518.5000000 > 2.2x ATR).
-[08/12 16:06 WIB] SKIP BTC/USDT:USDT: Rentang candle ekstrem (518.5000000 > 2.2x ATR).
-[08/12 16:10 WIB] SKIP BTC/USDT:USDT: Rentang candle ekstrem (518.5000000 > 2.2x ATR).
-[08/12 21:45 WIB] SKIP BTC/USDT:USDT: Rentang candle ekstrem (643.0000000 > 2.2x ATR).
-[08/12 21:50 WIB] SKIP BTC/USDT:USDT: Rentang candle ekstrem (643.0000000 > 2.2x ATR).
-[08/12 21:56 WIB] SKIP BTC/USDT:USDT: Rentang candle ekstrem (643.0000000 > 2.2x ATR).
+====================================================================
+LAPORAN AUDIT BOT TRADING BINGX (UPDATE: 2026-12-09 04:35:52 WIB)
+====================================================================
+Ekuitas Saat Ini      : 19.6294 USDT
+Puncak Ekuitas        : 19.6294 USDT
+Max Drawdown          : 0.00%
+Total Transaksi       : 0 (Menang: 0 | Kalah: 0)
+Win Rate              : 0.00%
+Profit Factor         : 0.00
+Total Estimasi Fee    : 0.0000 USDT
+Net PnL Kumulatif     : +0.0000 USDT
+--------------------------------------------------------------------
+RIWAYAT 15 TRANSAKSI TERAKHIR:
+====================================================================
