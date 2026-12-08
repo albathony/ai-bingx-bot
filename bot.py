@@ -1,21 +1,16 @@
 import os
 import time
-import json
 import hmac
 import hashlib
-import urllib.parse
-import requests
-import numpy as np
-import pandas as pd
+import json
+import math
 from datetime import datetime, timezone, timedelta
+import requests
 
-# ==============================================================================
-# KONFIGURASI UTAMA (SESUAI KESEPAKATAN AKUN BINGX)
-# ==============================================================================
-API_KEY = os.getenv("BINGX_API_KEY", "").strip()
-SECRET_KEY = os.getenv("BINGX_SECRET_KEY", "").strip()
-TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
-TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "").strip()
+API_KEY = os.environ.get("BINGX_API_KEY", "").strip()
+SECRET_KEY = os.environ.get("BINGX_SECRET_KEY", "").strip()
+TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
 
 BASE_URL = "https://open-api.bingx.com"
 SYMBOLS = ["BTC-USDT", "1000PEPE-USDT"]
@@ -24,23 +19,25 @@ LEVERAGE_MAP = {
     "1000PEPE-USDT": 4
 }
 MARGIN_MODE = "ISOLATED"
-RISK_PER_TRADE = 0.25          # 25% modal per koin
-MAX_OPEN_POSITIONS = 2         # Maksimal 2 posisi terbuka bersamaan (BTC + PEPE)
+RISK_PER_TRADE = 0.25
+MAX_OPEN_POSITIONS = 2
 
-# Biaya Transaksi & Ambang Minimal Profit Bersih
-ROUND_TRIP_FEE_PCT = 0.0010    # 0.10% estimasi total fee masuk + keluar (taker)
-MIN_NET_PROFIT_PCT = 0.0025    # 0.25% profit bersih minimal setelah fee
+TAKER_FEE_RATE = 0.0005
+ROUND_TRIP_FEE_PCT = TAKER_FEE_RATE * 2 * 100.0
+MIN_NET_PROFIT_PCT = 0.25
 
 STATE_FILE = "bot_state.json"
 REPORT_FILE = "laporan_mingguan.txt"
 WIB = timezone(timedelta(hours=7))
 
 
-# ==============================================================================
-# UTILITAS WAKTU, NOTIFIKASI & PENYIMPANAN STATE
-# ==============================================================================
 def now_wib():
-    return datetime.now(WIB).strftime("%Y-%m-%d %H:%M:%S WIB")
+    return datetime.now(WIB)
+
+
+def log_msg(text):
+    ts = now_wib().strftime("%Y-%m-%d %H:%M:%S WIB")
+    print(f"[{ts}] {text}", flush=True)
 
 
 def send_telegram(message):
@@ -55,39 +52,17 @@ def send_telegram(message):
         }
         requests.post(url, json=payload, timeout=10)
     except Exception as e:
-        print(f"[{now_wib()}] Telegram error: {e}")
+        log_msg(f"Gagal kirim Telegram: {e}")
 
 
 def load_state():
-    default_state = {
-        "positions": {},
-        "stats": {
-            "total_trades": 0,
-            "wins": 0,
-            "losses": 0,
-            "gross_profit_usdt": 0.0,
-            "gross_loss_usdt": 0.0,
-            "total_fees_usdt": 0.0,
-            "net_pnl_usdt": 0.0,
-            "peak_equity": 0.0,
-            "max_drawdown_pct": 0.0
-        },
-        "history": []
-    }
     if os.path.exists(STATE_FILE):
         try:
             with open(STATE_FILE, "r", encoding="utf-8") as f:
-                data = json.load(f)
-                for k, v in default_state.items():
-                    if k not in data:
-                        data[k] = v
-                for k, v in default_state["stats"].items():
-                    if k not in data["stats"]:
-                        data["stats"][k] = v
-                return data
-        except Exception as e:
-            print(f"[{now_wib()}] Gagal membaca state: {e}")
-    return default_state
+                return json.load(f)
+        except Exception:
+            pass
+    return {"positions": {}, "stats": {"total_trades": 0, "wins": 0, "losses": 0, "gross_pnl": 0.0, "total_fees": 0.0, "net_pnl": 0.0}}
 
 
 def save_state(state):
@@ -95,125 +70,93 @@ def save_state(state):
         with open(STATE_FILE, "w", encoding="utf-8") as f:
             json.dump(state, f, indent=2)
     except Exception as e:
-        print(f"[{now_wib()}] Gagal menyimpan state: {e}")
+        log_msg(f"Gagal simpan state: {e}")
 
 
-def update_weekly_report(state, current_equity):
-    stats = state["stats"]
-    total = stats["total_trades"]
-    wins = stats["wins"]
-    losses = stats["losses"]
-    win_rate = (wins / total * 100.0) if total > 0 else 0.0
-    gross_profit = stats["gross_profit_usdt"]
-    gross_loss = abs(stats["gross_loss_usdt"])
-    profit_factor = (gross_profit / gross_loss) if gross_loss > 0 else (99.99 if gross_profit > 0 else 0.0)
-
-    if current_equity > stats["peak_equity"]:
-        stats["peak_equity"] = current_equity
-    if stats["peak_equity"] > 0:
-        dd = ((stats["peak_equity"] - current_equity) / stats["peak_equity"]) * 100.0
-        if dd > stats["max_drawdown_pct"]:
-            stats["max_drawdown_pct"] = round(dd, 2)
-
-    lines = [
-        "====================================================================",
-        f"LAPORAN AUDIT BOT TRADING BINGX (UPDATE: {now_wib()})",
-        "====================================================================",
-        f"Ekuitas Saat Ini      : {current_equity:.4f} USDT",
-        f"Puncak Ekuitas        : {stats['peak_equity']:.4f} USDT",
-        f"Max Drawdown          : {stats['max_drawdown_pct']:.2f}%",
-        f"Total Transaksi       : {total} (Menang: {wins} | Kalah: {losses})",
-        f"Win Rate              : {win_rate:.2f}%",
-        f"Profit Factor         : {profit_factor:.2f}",
-        f"Total Estimasi Fee    : {stats['total_fees_usdt']:.4f} USDT",
-        f"Net PnL Kumulatif     : {stats['net_pnl_usdt']:+.4f} USDT",
-        "--------------------------------------------------------------------",
-        "RIWAYAT 15 TRANSAKSI TERAKHIR:",
-    ]
-
-    for item in state["history"][-15:]:
-        lines.append(
-            f"- [{item.get('time', '-')}] {item.get('symbol', '-')} {item.get('side', '-')} | "
-            f"Regime: {item.get('regime', '-')} | Entry: {item.get('entry', 0)} -> Exit: {item.get('exit', 0)} | "
-            f"Net PnL: {item.get('net_pnl', 0):+.4f} USDT ({item.get('reason', '-')})"
-        )
-    lines.append("====================================================================\n")
-
+def append_weekly_report(line):
     try:
-        with open(REPORT_FILE, "w", encoding="utf-8") as f:
-            f.write("\n".join(lines))
+        ts = now_wib().strftime("%Y-%m-%d %H:%M:%S WIB")
+        with open(REPORT_FILE, "a", encoding="utf-8") as f:
+            f.write(f"[{ts}] {line}\n")
     except Exception as e:
-        print(f"[{now_wib()}] Gagal menulis laporan mingguan: {e}")
+        log_msg(f"Gagal tulis laporan mingguan: {e}")
 
 
-# ==============================================================================
-# KLIEN API BINGX PERPETUAL FUTURES (V2)
-# ==============================================================================
-def sign_params(params):
-    query_string = "&".join([f"{k}={v}" for k, v in sorted(params.items())])
-    signature = hmac.new(
-        SECRET_KEY.encode("utf-8"),
-        query_string.encode("utf-8"),
-        hashlib.sha256
-    ).hexdigest()
-    return f"{query_string}&signature={signature}"
+def sign_query(params):
+    query = "&".join([f"{k}={params[k]}" for k in sorted(params.keys())])
+    signature = hmac.new(SECRET_KEY.encode("utf-8"), query.encode("utf-8"), hashlib.sha256).hexdigest()
+    return f"{query}&signature={signature}"
 
 
-def bingx_request(method, path, params=None, signed=True):
+def bingx_request(method, path, params=None, signed=True, retries=3):
     if params is None:
         params = {}
     headers = {"X-BX-APIKEY": API_KEY}
-    if signed:
-        params["timestamp"] = int(time.time() * 1000)
-        params["recvWindow"] = 5000
-        query = sign_params(params)
-    else:
-        query = urllib.parse.urlencode(params)
-
-    url = f"{BASE_URL}{path}?{query}" if query else f"{BASE_URL}{path}"
-    try:
-        if method == "GET":
-            resp = requests.get(url, headers=headers, timeout=15)
-        elif method == "POST":
-            resp = requests.post(url, headers=headers, timeout=15)
-        elif method == "DELETE":
-            resp = requests.delete(url, headers=headers, timeout=15)
-        else:
-            raise ValueError(f"Unsupported HTTP method: {method}")
-        return resp.json()
-    except Exception as e:
-        print(f"[{now_wib()}] API Error {path}: {e}")
-        return {"code": -1, "msg": str(e)}
+    for attempt in range(retries):
+        try:
+            req_params = dict(params)
+            if signed:
+                req_params["timestamp"] = int(time.time() * 1000)
+                req_params["recvWindow"] = 5000
+                query_str = sign_query(req_params)
+            else:
+                query_str = "&".join([f"{k}={req_params[k]}" for k in sorted(req_params.keys())])
+            url = f"{BASE_URL}{path}?{query_str}" if query_str else f"{BASE_URL}{path}"
+            if method == "GET":
+                resp = requests.get(url, headers=headers, timeout=12)
+            elif method == "POST":
+                resp = requests.post(url, headers=headers, timeout=12)
+            elif method == "DELETE":
+                resp = requests.delete(url, headers=headers, timeout=12)
+            else:
+                return None
+            if resp.status_code == 200:
+                data = resp.json()
+                if data.get("code", 0) == 0:
+                    return data
+                if attempt < retries - 1:
+                    time.sleep(0.5 * (attempt + 1))
+                    continue
+                return data
+            if attempt < retries - 1:
+                time.sleep(0.5 * (attempt + 1))
+        except Exception:
+            if attempt < retries - 1:
+                time.sleep(0.5 * (attempt + 1))
+    return None
 
 
 def get_account_balance():
-    res = bingx_request("GET", "/openApi/swap/v2/user/balance")
-    if res.get("code") == 0:
-        bal = res.get("data", {}).get("balance", {})
-        available = float(bal.get("availableMargin", 0.0))
-        equity = float(bal.get("equity", available))
-        return available, equity
-    print(f"[{now_wib()}] Gagal ambil saldo: {res}")
+    data = bingx_request("GET", "/openApi/swap/v2/user/balance", {})
+    if not data or data.get("code") != 0:
+        return 0.0, 0.0
+    bal_obj = data.get("data", {}).get("balance", {})
+    if isinstance(bal_obj, list):
+        for item in bal_obj:
+            if item.get("asset") == "USDT":
+                return float(item.get("availableMargin", 0)), float(item.get("equity", 0))
+    elif isinstance(bal_obj, dict):
+        return float(bal_obj.get("availableMargin", 0)), float(bal_obj.get("equity", 0))
     return 0.0, 0.0
 
 
 def get_contract_specs():
-    res = bingx_request("GET", "/openApi/swap/v2/quote/contracts", signed=False)
+    data = bingx_request("GET", "/openApi/swap/v2/quote/contracts", {}, signed=False, retries=3)
     specs = {}
-    if res.get("code") == 0:
-        for item in res.get("data", []):
-            sym = item.get("symbol")
+    if data and data.get("code") == 0:
+        for c in data.get("data", []):
+            sym = c.get("symbol")
             if sym in SYMBOLS:
                 specs[sym] = {
-                    "quantityPrecision": int(item.get("quantityPrecision", 3)),
-                    "pricePrecision": int(item.get("pricePrecision", 4)),
-                    "tradeMinQuantity": float(item.get("tradeMinQuantity", 0.001)),
-                    "size": float(item.get("size", 1.0))
+                    "quantityPrecision": int(c.get("quantityPrecision", 3)),
+                    "pricePrecision": int(c.get("pricePrecision", 4)),
+                    "minQty": float(c.get("tradeMinQuantity", 0.001)),
+                    "minUSDT": float(c.get("tradeMinUSDT", 5.0))
                 }
     return specs
 
 
-def setup_margin_and_leverage(symbol, leverage):
+def ensure_margin_and_leverage(symbol, leverage):
     bingx_request("POST", "/openApi/swap/v2/trade/marginType", {
         "symbol": symbol,
         "marginType": MARGIN_MODE
@@ -226,48 +169,77 @@ def setup_margin_and_leverage(symbol, leverage):
         })
 
 
+def get_klines(symbol, interval, limit=100, retries=4):
+    last_err = "unknown"
+    for attempt in range(retries):
+        try:
+            params = {
+                "symbol": symbol,
+                "interval": interval,
+                "limit": limit
+            }
+            data = bingx_request("GET", "/openApi/swap/v3/quote/klines", params, signed=False, retries=1)
+            if not data:
+                data = bingx_request("GET", "/openApi/swap/v2/quote/klines", params, signed=False, retries=1)
+            if data and data.get("code") == 0:
+                raw = data.get("data", [])
+                if isinstance(raw, list) and len(raw) >= 30:
+                    candles = []
+                    for item in raw:
+                        if isinstance(item, dict):
+                            candles.append({
+                                "time": int(item.get("time", 0)),
+                                "open": float(item.get("open", 0)),
+                                "high": float(item.get("high", 0)),
+                                "low": float(item.get("low", 0)),
+                                "close": float(item.get("close", 0)),
+                                "volume": float(item.get("volume", 0))
+                            })
+                        elif isinstance(item, list) and len(item) >= 6:
+                            candles.append({
+                                "time": int(item[0]),
+                                "open": float(item[1]),
+                                "high": float(item[2]),
+                                "low": float(item[3]),
+                                "close": float(item[4]),
+                                "volume": float(item[5])
+                            })
+                    candles.sort(key=lambda x: x["time"])
+                    if len(candles) >= 30:
+                        return candles, None
+                    last_err = f"jumlah_candle_kurang({len(candles)})"
+                else:
+                    last_err = f"list_kosong_atau_pendek({len(raw) if isinstance(raw, list) else 0})"
+            else:
+                last_err = f"api_code={data.get('code') if data else 'None'}"
+        except Exception as e:
+            last_err = str(e)
+        if attempt < retries - 1:
+            time.sleep(0.5 * (2 ** attempt))
+    return [], last_err
+
+
 def get_open_positions():
-    res = bingx_request("GET", "/openApi/swap/v2/user/positions")
+    data = bingx_request("GET", "/openApi/swap/v2/user/positions", {})
     active = {}
-    if res.get("code") == 0:
-        for pos in res.get("data", []):
-            sym = pos.get("symbol")
-            amt = float(pos.get("positionAmt", 0.0))
+    if data and data.get("code") == 0:
+        for p in data.get("data", []):
+            sym = p.get("symbol")
+            amt = float(p.get("positionAmt", 0))
             if sym in SYMBOLS and abs(amt) > 0:
-                pos_side = pos.get("positionSide", "LONG")
-                if pos_side == "BOTH":
-                    pos_side = "LONG" if amt > 0 else "SHORT"
+                side = p.get("positionSide", "LONG" if amt > 0 else "SHORT")
                 active[sym] = {
                     "symbol": sym,
-                    "side": pos_side,
-                    "qty": abs(amt),
-                    "entryPrice": float(pos.get("avgPrice", 0.0)),
-                    "unrealizedProfit": float(pos.get("unrealizedProfit", 0.0)),
-                    "leverage": int(float(pos.get("leverage", LEVERAGE_MAP.get(sym, 4))))
+                    "side": side,
+                    "amt": abs(amt),
+                    "entryPrice": float(p.get("avgPrice", 0)),
+                    "unrealizedProfit": float(p.get("unrealizedProfit", 0)),
+                    "leverage": int(float(p.get("leverage", LEVERAGE_MAP.get(sym, 4))))
                 }
     return active
 
 
-def get_klines(symbol, interval, limit=120):
-    res = bingx_request(
-        "GET",
-        "/openApi/swap/v3/quote/klines",
-        {"symbol": symbol, "interval": interval, "limit": limit},
-        signed=False
-    )
-    if res.get("code") != 0 or not res.get("data"):
-        return pd.DataFrame()
-
-    raw = res["data"]
-    df = pd.DataFrame(raw)
-    for col in ["open", "high", "low", "close", "volume"]:
-        df[col] = pd.to_numeric(df[col], errors="coerce")
-    df["time"] = pd.to_numeric(df["time"], errors="coerce")
-    df = df.sort_values("time").reset_index(drop=True)
-    return df
-
-
-def place_market_order(symbol, side, position_side, quantity):
+def place_market_order(symbol, side, position_side, quantity, stop_loss=None, take_profit=None, price_prec=4):
     params = {
         "symbol": symbol,
         "side": side,
@@ -275,600 +247,617 @@ def place_market_order(symbol, side, position_side, quantity):
         "type": "MARKET",
         "quantity": quantity
     }
+    if stop_loss is not None:
+        params["stopLoss"] = json.dumps({
+            "type": "STOP_MARKET",
+            "stopPrice": round(stop_loss, price_prec),
+            "price": round(stop_loss, price_prec),
+            "workingType": "MARK_PRICE"
+        })
+    if take_profit is not None:
+        params["takeProfit"] = json.dumps({
+            "type": "TAKE_PROFIT_MARKET",
+            "stopPrice": round(take_profit, price_prec),
+            "price": round(take_profit, price_prec),
+            "workingType": "MARK_PRICE"
+        })
     return bingx_request("POST", "/openApi/swap/v2/trade/order", params)
 
 
-# ==============================================================================
-# INDIKATOR TEKNIKAL & MESIN DETEKSI 6 WAJAH PASAR
-# ==============================================================================
-def compute_indicators(df):
-    df = df.copy()
-    high = df["high"]
-    low = df["low"]
-    close = df["close"]
-    open_p = df["open"]
-
-    # EMA 20 & EMA 50
-    df["ema20"] = close.ewm(span=20, adjust=False).mean()
-    df["ema50"] = close.ewm(span=50, adjust=False).mean()
-
-    # True Range & ATR (14)
-    prev_close = close.shift(1)
-    tr1 = high - low
-    tr2 = (high - prev_close).abs()
-    tr3 = (low - prev_close).abs()
-    df["tr"] = pd.concat([tr1, tr2, tr3], axis=1).max(axis=1)
-    df["atr"] = df["tr"].ewm(alpha=1 / 14, adjust=False).mean()
-
-    # ADX (14)
-    up_move = high.diff()
-    down_move = -low.diff()
-    plus_dm = np.where((up_move > down_move) & (up_move > 0), up_move, 0.0)
-    minus_dm = np.where((down_move > up_move) & (down_move > 0), down_move, 0.0)
-
-    plus_di = 100 * pd.Series(plus_dm, index=df.index).ewm(alpha=1 / 14, adjust=False).mean() / df["atr"].replace(0, np.nan)
-    minus_di = 100 * pd.Series(minus_dm, index=df.index).ewm(alpha=1 / 14, adjust=False).mean() / df["atr"].replace(0, np.nan)
-    dx = (100 * (plus_di - minus_di).abs() / (plus_di + minus_di).replace(0, np.nan)).fillna(0)
-    df["adx"] = dx.ewm(alpha=1 / 14, adjust=False).mean()
-    df["plus_di"] = plus_di.fillna(0)
-    df["minus_di"] = minus_di.fillna(0)
-
-    # RSI (14)
-    delta = close.diff()
-    gain = delta.clip(lower=0).ewm(alpha=1 / 14, adjust=False).mean()
-    loss = (-delta.clip(upper=0)).ewm(alpha=1 / 14, adjust=False).mean()
-    rs = gain / loss.replace(0, np.nan)
-    df["rsi"] = (100 - (100 / (1 + rs))).fillna(50)
-
-    # Anatomi Candle & Volume Relatif
-    candle_range = (high - low).replace(0, np.nan)
-    df["body_ratio"] = ((close - open_p).abs() / candle_range).fillna(0)
-    df["candle_pct"] = ((close - open_p).abs() / open_p.replace(0, np.nan)).fillna(0)
-    df["vol_ma20"] = df["volume"].rolling(20).mean().bfill()
-    df["vol_ratio"] = (df["volume"] / df["vol_ma20"].replace(0, np.nan)).fillna(1.0)
-
-    return df
+def close_market_position(symbol, position_side, quantity):
+    close_side = "SELL" if position_side == "LONG" else "BUY"
+    params = {
+        "symbol": symbol,
+        "side": close_side,
+        "positionSide": position_side,
+        "type": "MARKET",
+        "quantity": quantity
+    }
+    return bingx_request("POST", "/openApi/swap/v2/trade/order", params)
 
 
-def build_ladder_levels(df_15m, df_1h):
-    """
-    Memetakan Tangga Harga Otomatis:
-    - Level 10: Batas konsolidasi jangka pendek (16 candle 15m = 4 jam)
-    - Level 15: Batas struktur 24 jam (96 candle 15m = 24 jam)
-    - Level 20: Batas struktur makro (72 candle 1H = 3 hari)
-    """
-    closed_15m = df_15m.iloc[:-1]
-    closed_1h = df_1h.iloc[:-1]
+def cancel_all_open_orders(symbol):
+    bingx_request("DELETE", "/openApi/swap/v2/trade/allOpenOrders", {"symbol": symbol})
 
-    low_10 = float(closed_15m["low"].tail(16).min())
-    high_10 = float(closed_15m["high"].tail(16).max())
 
-    low_15 = float(closed_15m["low"].tail(96).min())
-    high_15 = float(closed_15m["high"].tail(96).max())
+def update_sl_tp_orders(symbol, position_side, quantity, new_sl=None, new_tp=None, price_prec=4):
+    cancel_all_open_orders(symbol)
+    close_side = "SELL" if position_side == "LONG" else "BUY"
+    if new_sl is not None:
+        bingx_request("POST", "/openApi/swap/v2/trade/order", {
+            "symbol": symbol,
+            "side": close_side,
+            "positionSide": position_side,
+            "type": "STOP_MARKET",
+            "quantity": quantity,
+            "stopPrice": round(new_sl, price_prec),
+            "workingType": "MARK_PRICE"
+        })
+    if new_tp is not None:
+        bingx_request("POST", "/openApi/swap/v2/trade/order", {
+            "symbol": symbol,
+            "side": close_side,
+            "positionSide": position_side,
+            "type": "TAKE_PROFIT_MARKET",
+            "quantity": quantity,
+            "stopPrice": round(new_tp, price_prec),
+            "workingType": "MARK_PRICE"
+        })
 
-    low_20 = float(closed_1h["low"].tail(72).min())
-    high_20 = float(closed_1h["high"].tail(72).max())
+
+def calc_ema(values, period):
+    if not values:
+        return 0.0
+    k = 2.0 / (period + 1)
+    ema = values[0]
+    for v in values[1:]:
+        ema = v * k + ema * (1.0 - k)
+    return ema
+
+
+def calc_atr(candles, period=14):
+    if len(candles) < period + 1:
+        return 0.0
+    trs = []
+    for i in range(1, len(candles)):
+        h = candles[i]["high"]
+        l = candles[i]["low"]
+        pc = candles[i - 1]["close"]
+        tr = max(h - l, abs(h - pc), abs(l - pc))
+        trs.append(tr)
+    return sum(trs[-period:]) / period
+
+
+def calc_adx(candles, period=14):
+    if len(candles) < period * 2 + 2:
+        return 20.0
+    plus_dm = []
+    minus_dm = []
+    tr_list = []
+    for i in range(1, len(candles)):
+        up_move = candles[i]["high"] - candles[i - 1]["high"]
+        down_move = candles[i - 1]["low"] - candles[i]["low"]
+        pdm = up_move if (up_move > down_move and up_move > 0) else 0.0
+        mdm = down_move if (down_move > up_move and down_move > 0) else 0.0
+        h = candles[i]["high"]
+        l = candles[i]["low"]
+        pc = candles[i - 1]["close"]
+        tr = max(h - l, abs(h - pc), abs(l - pc))
+        plus_dm.append(pdm)
+        minus_dm.append(mdm)
+        tr_list.append(tr)
+
+    atr_s = sum(tr_list[:period])
+    pdm_s = sum(plus_dm[:period])
+    mdm_s = sum(minus_dm[:period])
+    dx_values = []
+
+    for i in range(period, len(tr_list)):
+        atr_s = atr_s - (atr_s / period) + tr_list[i]
+        pdm_s = pdm_s - (pdm_s / period) + plus_dm[i]
+        mdm_s = mdm_s - (mdm_s / period) + minus_dm[i]
+        if atr_s == 0:
+            continue
+        pdi = 100.0 * (pdm_s / atr_s)
+        mdi = 100.0 * (mdm_s / atr_s)
+        denom = pdi + mdi
+        if denom == 0:
+            dx_values.append(0.0)
+        else:
+            dx_values.append(100.0 * abs(pdi - mdi) / denom)
+
+    if not dx_values:
+        return 20.0
+    if len(dx_values) < period:
+        return sum(dx_values) / len(dx_values)
+    adx = sum(dx_values[:period]) / period
+    for dx in dx_values[period:]:
+        adx = ((adx * (period - 1)) + dx) / period
+    return adx
+
+
+def analyze_candle_anatomy(c):
+    full_range = c["high"] - c["low"]
+    if full_range <= 0:
+        return {"body_ratio": 0.0, "is_bull": False, "is_bear": False, "upper_wick_ratio": 0.0, "lower_wick_ratio": 0.0}
+    body = abs(c["close"] - c["open"])
+    upper_wick = c["high"] - max(c["open"], c["close"])
+    lower_wick = min(c["open"], c["close"]) - c["low"]
+    return {
+        "body_ratio": body / full_range,
+        "is_bull": c["close"] > c["open"],
+        "is_bear": c["close"] < c["open"],
+        "upper_wick_ratio": upper_wick / full_range,
+        "lower_wick_ratio": lower_wick / full_range
+    }
+
+
+def evaluate_momentum(c15, c5):
+    last15 = c15[-1]
+    prev15 = c15[-2]
+    vols15 = [x["volume"] for x in c15[-12:-1]]
+    avg_vol15 = sum(vols15) / len(vols15) if vols15 else 1.0
+    vol_ratio = last15["volume"] / avg_vol15 if avg_vol15 > 0 else 1.0
+
+    last5 = c5[-1]
+    prev5 = c5[-2]
+    c5_bull = last5["close"] > last5["open"] and last5["close"] >= prev5["close"]
+    c5_bear = last5["close"] < last5["open"] and last5["close"] <= prev5["close"]
+
+    anat = analyze_candle_anatomy(last15)
+    strong_bull = anat["is_bull"] and anat["body_ratio"] >= 0.45 and vol_ratio >= 1.15 and c5_bull
+    strong_bear = anat["is_bear"] and anat["body_ratio"] >= 0.45 and vol_ratio >= 1.15 and c5_bear
+    fading_bull = anat["is_bear"] or anat["upper_wick_ratio"] >= 0.45 or not c5_bull
+    fading_bear = anat["is_bull"] or anat["lower_wick_ratio"] >= 0.45 or not c5_bear
 
     return {
-        "low_10": low_10,
-        "high_10": high_10,
-        "low_15": low_15,
-        "high_15": high_15,
-        "low_20": min(low_20, low_15),
-        "high_20": max(high_20, high_15)
+        "vol_ratio": vol_ratio,
+        "body_ratio": anat["body_ratio"],
+        "strong_bull": strong_bull,
+        "strong_bear": strong_bear,
+        "fading_bull": fading_bull,
+        "fading_bear": fading_bear,
+        "last15_bull": anat["is_bull"],
+        "last15_bear": anat["is_bear"],
+        "c5_bull": c5_bull,
+        "c5_bear": c5_bear
     }
 
 
-def classify_market_regime(df_15m, df_5m, ladder):
-    """
-    Mendeteksi 6 Wajah Pasar Secara Otomatis:
-    1. TREN_KUAT       : ADX >= 25 dengan dorongan volume/struktur searah
-    2. TREN_MERAYAP    : 20 <= ADX < 25 dengan arah jelas
-    3. DATAR_LEBAR     : ADX < 20 dan lebar kotak 10-15 > 0.60%
-    4. DATAR_SEMPIT    : Lebar kotak terlalu sempit untuk menutup fee (< 0.55%)
-    5. GEJOLAK_LIAR    : Candle terakhir atau sebelumnya > 2.5x ATR (news/liquidation spike)
-    6. PEMBALIKAN_ARAH : Ekstrem RSI + penolakan tajam di batas struktur
-    """
-    c15 = df_15m.iloc[-2]       # Candle 15m terakhir yang sudah tutup
-    prev15 = df_15m.iloc[-3]
-    live15 = df_15m.iloc[-1]    # Candle 15m berjalan
-    c5 = df_5m.iloc[-2]         # Candle 5m terakhir yang sudah tutup
+def build_ladder_levels(c15, c1h):
+    short_window = c15[-16:]
+    day_window = c15[-96:] if len(c15) >= 96 else c15
+    macro_window = c1h[-48:] if len(c1h) >= 48 else c1h
 
-    adx = float(c15["adx"])
-    atr = float(c15["atr"])
-    tr_last = float(c15["tr"])
-    tr_live = float(live15["tr"])
-    rsi = float(c15["rsi"])
-    vol_ratio = float(c15["vol_ratio"])
+    l10_low = min(x["low"] for x in short_window)
+    l10_high = max(x["high"] for x in short_window)
 
-    box_range_pct = (ladder["high_10"] - ladder["low_10"]) / max(float(c15["close"]), 1e-9)
+    l15_low = min(x["low"] for x in day_window)
+    l15_high = max(x["high"] for x in day_window)
 
-    # 5. Cek Gejolak Liar (Spike > 2.5x ATR)
-    if atr > 0 and (tr_last > 2.5 * atr or tr_live > 2.5 * atr):
-        return "GEJOLAK_LIAR", {"adx": adx, "atr": atr, "rsi": rsi, "box_pct": box_range_pct, "vol_ratio": vol_ratio}
+    l20_low = min(x["low"] for x in macro_window)
+    l20_high = max(x["high"] for x in macro_window)
 
-    # 6. Cek Pembalikan Arah Ekstrem
-    is_bull_reversal = (rsi <= 26 and c15["close"] > c15["open"] and c5["close"] > c5["open"])
-    is_bear_reversal = (rsi >= 74 and c15["close"] < c15["open"] and c5["close"] < c5["open"])
-    if is_bull_reversal or is_bear_reversal:
-        return "PEMBALIKAN_ARAH", {"adx": adx, "atr": atr, "rsi": rsi, "box_pct": box_range_pct, "vol_ratio": vol_ratio}
-
-    # 4. Cek Datar Sempit (Kotak terlalu sempit untuk menutup fee)
-    if adx < 20 and box_range_pct < 0.0055:
-        return "DATAR_SEMPIT", {"adx": adx, "atr": atr, "rsi": rsi, "box_pct": box_range_pct, "vol_ratio": vol_ratio}
-
-    # 3. Cek Datar Lebar (Sideways produktif)
-    if adx < 20 and box_range_pct >= 0.0055:
-        return "DATAR_LEBAR", {"adx": adx, "atr": atr, "rsi": rsi, "box_pct": box_range_pct, "vol_ratio": vol_ratio}
-
-    # 1. Cek Tren Kuat
-    if adx >= 25 and (vol_ratio >= 0.9 or abs(c15["ema20"] - c15["ema50"]) > atr):
-        return "TREN_KUAT", {"adx": adx, "atr": atr, "rsi": rsi, "box_pct": box_range_pct, "vol_ratio": vol_ratio}
-
-    # 2. Tren Merayap
-    return "TREN_MERAYAP", {"adx": adx, "atr": atr, "rsi": rsi, "box_pct": box_range_pct, "vol_ratio": vol_ratio}
-
-
-def check_momentum_strength(df_15m, df_5m, side):
-    """
-    Mengukur apakah tenaga dorongan masih kuat (untuk keputusan lanjut 15 -> 20
-    atau deteksi pembalikan deras di 60% perjalanan).
-    """
-    c15 = df_15m.iloc[-2]
-    c5 = df_5m.iloc[-2]
-    live5 = df_5m.iloc[-1]
-
-    if side == "LONG":
-        aligned_15 = c15["close"] > c15["open"] and c15["body_ratio"] >= 0.35
-        aligned_5 = c5["close"] >= c5["open"] and live5["close"] >= c5["close"]
-        vol_ok = c15["vol_ratio"] >= 0.95 or c5["vol_ratio"] >= 1.05
-        return aligned_15 and aligned_5 and vol_ok
-    else:
-        aligned_15 = c15["close"] < c15["open"] and c15["body_ratio"] >= 0.35
-        aligned_5 = c5["close"] <= c5["open"] and live5["close"] <= c5["close"]
-        vol_ok = c15["vol_ratio"] >= 0.95 or c5["vol_ratio"] >= 1.05
-        return aligned_15 and aligned_5 and vol_ok
-
-
-def check_reversal_danger(df_15m, df_5m, side):
-    """
-    Mendeteksi apakah harga berbalik deras saat posisi sudah menempuh >= 60% jalan.
-    """
-    c15 = df_15m.iloc[-2]
-    c5 = df_5m.iloc[-2]
-    prev5 = df_5m.iloc[-3]
-
-    if side == "LONG":
-        two_red_5m = (c5["close"] < c5["open"]) and (prev5["close"] < prev5["open"])
-        strong_drop = (c5["body_ratio"] >= 0.50 and c5["vol_ratio"] >= 1.15) or (c15["close"] < c15["ema20"])
-        return two_red_5m and strong_drop
-    else:
-        two_green_5m = (c5["close"] > c5["open"]) and (prev5["close"] > prev5["open"])
-        strong_rise = (c5["body_ratio"] >= 0.50 and c5["vol_ratio"] >= 1.15) or (c15["close"] > c15["ema20"])
-        return two_green_5m and strong_rise
-
-
-# ==============================================================================
-# EVALUASI SINYAL MASUK & GERBANG PROFIT > FEE
-# ==============================================================================
-def evaluate_entry_signal(symbol, df_15m, df_5m):
-    ladder = build_ladder_levels(df_15m, df_15m)  # fallback aman, akan ditimpa df_1h di pemanggil
-    return None
-
-
-def generate_trade_plan(symbol, df_15m, df_5m, df_1h):
-    ladder = build_ladder_levels(df_15m, df_1h)
-    regime, metrics = classify_market_regime(df_15m, df_5m, ladder)
-
-    price = float(df_5m.iloc[-1]["close"])
-    c15 = df_15m.iloc[-2]
-    prev15 = df_15m.iloc[-3]
-    c5 = df_5m.iloc[-2]
-    atr = metrics["atr"]
-
-    # 1. Blokir jika Gejolak Liar (tunggu jarum reda) atau Datar Sempit (rugi fee)
-    if regime in ["GEJOLAK_LIAR", "DATAR_SEMPIT"]:
-        return None, f"Regime={regime} (ADX={metrics['adx']:.1f}, Kotak={metrics['box_pct']*100:.2f}%) -> Tahan masuk"
-
-    # 2. Filter Anti-Pucuk (dilarang mengejar 1 candle terakhir yang sudah terbang terlalu jauh)
-    max_single_candle = 0.0065 if symbol == "BTC-USDT" else 0.0130
-    if float(c15["candle_pct"]) > max_single_candle:
-        return None, f"Anti-Pucuk aktif: candle terakhir sudah bergerak {c15['candle_pct']*100:.2f}%"
-
-    side = None
-    entry_anchor = price
-    target_15 = None
-    target_20 = None
-    stop_loss = None
-    allow_extend_20 = False
-
-    # 3. Logika Masuk Berdasarkan Wajah Pasar
-    if regime in ["TREN_KUAT", "TREN_MERAYAP"]:
-        allow_extend_20 = (regime == "TREN_KUAT")
-
-        # Dorongan LONG searah EMA20 & struktur
-        bull_push = (
-            price > float(c15["ema20"])
-            and float(c15["plus_di"]) > float(c15["minus_di"])
-            and (float(c15["close"]) > float(prev15["high"]) or (float(c15["close"]) > float(c15["open"]) and float(c15["body_ratio"]) >= 0.30))
-            and float(c5["close"]) >= float(c5["open"])
-        )
-        # Dorongan SHORT searah EMA20 & struktur
-        bear_push = (
-            price < float(c15["ema20"])
-            and float(c15["minus_di"]) > float(c15["plus_di"])
-            and (float(c15["close"]) < float(prev15["low"]) or (float(c15["close"]) < float(c15["open"]) and float(c15["body_ratio"]) >= 0.30))
-            and float(c5["close"]) <= float(c5["open"])
-        )
-
-        if bull_push:
-            side = "LONG"
-            entry_anchor = max(ladder["low_10"], price - 0.8 * atr)
-            target_15 = ladder["high_15"] if ladder["high_15"] > price * 1.0035 else price + 2.2 * atr
-            target_20 = max(ladder["high_20"], target_15 + 1.5 * atr)
-            stop_loss = min(ladder["low_10"] - 0.25 * atr, price - 1.3 * atr)
-        elif bear_push:
-            side = "SHORT"
-            entry_anchor = min(ladder["high_10"], price + 0.8 * atr)
-            target_15 = ladder["low_15"] if ladder["low_15"] < price * 0.9965 else price - 2.2 * atr
-            target_20 = min(ladder["low_20"], target_15 - 1.5 * atr)
-            stop_loss = max(ladder["high_10"] + 0.25 * atr, price + 1.3 * atr)
-
-    elif regime == "DATAR_LEBAR":
-        # Pantulan dari lantai (low_10) atau atap (high_10), tutup 100% di sisi seberang kotak
-        allow_extend_20 = False
-        box_height = ladder["high_10"] - ladder["low_10"]
-        pos_in_box = (price - ladder["low_10"]) / max(box_height, 1e-9)
-
-        # Beli di area 30% terbawah kotak saat mulai memantul hijau
-        if pos_in_box <= 0.30 and float(c5["close"]) > float(c5["open"]) and float(c15["rsi"]) < 48:
-            side = "LONG"
-            entry_anchor = ladder["low_10"]
-            target_15 = ladder["low_10"] + 0.88 * box_height
-            target_20 = target_15
-            stop_loss = ladder["low_10"] - 0.45 * atr
-
-        # Jual di area 30% teratas kotak saat mulai menolak merah
-        elif pos_in_box >= 0.70 and float(c5["close"]) < float(c5["open"]) and float(c15["rsi"]) > 52:
-            side = "SHORT"
-            entry_anchor = ladder["high_10"]
-            target_15 = ladder["high_10"] - 0.88 * box_height
-            target_20 = target_15
-            stop_loss = ladder["high_10"] + 0.45 * atr
-
-    elif regime == "PEMBALIKAN_ARAH":
-        allow_extend_20 = False
-        if float(c15["rsi"]) <= 26 and float(c5["close"]) > float(c5["open"]):
-            side = "LONG"
-            entry_anchor = ladder["low_10"]
-            target_15 = float(c15["ema20"]) if float(c15["ema20"]) > price * 1.004 else price + 1.8 * atr
-            target_20 = ladder["high_15"]
-            stop_loss = min(float(c15["low"]), price - 1.1 * atr)
-        elif float(c15["rsi"]) >= 74 and float(c5["close"]) < float(c5["open"]):
-            side = "SHORT"
-            entry_anchor = ladder["high_10"]
-            target_15 = float(c15["ema20"]) if float(c15["ema20"]) < price * 0.996 else price - 1.8 * atr
-            target_20 = ladder["low_15"]
-            stop_loss = max(float(c15["high"]), price + 1.1 * atr)
-
-    if not side:
-        return None, f"Regime={regime} (ADX={metrics['adx']:.1f}) -> Belum ada pemicu pantulan/dorongan"
-
-    # 4. Gerbang Matematika: Wajib Profit Bersih > Biaya Fee & Jarak Untung >= Jarak Rugi
-    if side == "LONG":
-        gross_reward_pct = (target_15 - price) / price
-        risk_pct = (price - stop_loss) / price
-    else:
-        gross_reward_pct = (price - target_15) / price
-        risk_pct = (stop_loss - price) / price
-
-    net_reward_pct = gross_reward_pct - ROUND_TRIP_FEE_PCT
-
-    if net_reward_pct < MIN_NET_PROFIT_PCT:
-        return None, (
-            f"Ditolak Kalkulator Fee ({regime} {side}): Gross={gross_reward_pct*100:.2f}%, "
-            f"Net setelah fee={net_reward_pct*100:.2f}% < {MIN_NET_PROFIT_PCT*100:.2f}%"
-        )
-
-    if risk_pct <= 0 or gross_reward_pct < risk_pct:
-        return None, (
-            f"Ditolak Rasio ({regime} {side}): Target={gross_reward_pct*100:.2f}% < "
-            f"Jarak SL={risk_pct*100:.2f}%"
-        )
-
-    plan = {
-        "symbol": symbol,
-        "side": side,
-        "regime": regime,
-        "entry": price,
-        "entry_anchor": entry_anchor,
-        "target_15": target_15,
-        "target_20": target_20,
-        "stop_loss": stop_loss,
-        "allow_extend_20": allow_extend_20,
-        "extended_to_20": False,
-        "atr": atr,
-        "gross_reward_pct": gross_reward_pct,
-        "net_reward_pct": net_reward_pct,
-        "risk_pct": risk_pct
+    return {
+        "short_low": l10_low,
+        "short_high": l10_high,
+        "day_low": l15_low,
+        "day_high": l15_high,
+        "macro_low": l20_low,
+        "macro_high": l20_high
     }
-    return plan, f"SIAP EKSEKUSI {regime} {side} | Net Profit Est={net_reward_pct*100:.2f}% | Risk={risk_pct*100:.2f}%"
 
 
-# ==============================================================================
-# MANAJEMEN POSISI AKTIF (STOP LOSS, PENGAMAN 60%, DAN LANJUT 15 -> 20)
-# ==============================================================================
-def close_position_and_record(symbol, pos_live, tracked, price, reason, state, specs):
-    side = pos_live["side"]
-    qty = pos_live["qty"]
-    entry = pos_live["entryPrice"] if pos_live["entryPrice"] > 0 else tracked.get("entry", price)
-    close_order_side = "SELL" if side == "LONG" else "BUY"
+def detect_market_regime(c15, atr15, adx15, ladder):
+    price = c15[-1]["close"]
+    last_range = c15[-1]["high"] - c15[-1]["low"]
+    prev_range = c15[-2]["high"] - c15[-2]["low"]
 
-    res = place_market_order(symbol, close_order_side, side, qty)
-    if res.get("code") != 0:
-        print(f"[{now_wib()}] Gagal tutup posisi {symbol}: {res}")
-        return False
+    if atr15 > 0 and (last_range > 2.5 * atr15 or prev_range > 2.5 * atr15):
+        return "GEJOLAK_LIAR"
+
+    box_width_pct = ((ladder["short_high"] - ladder["short_low"]) / price) * 100.0 if price > 0 else 0.0
+    if box_width_pct < 0.55 and adx15 < 22:
+        return "DATAR_SEMPIT"
+
+    if adx15 < 20 and box_width_pct >= 0.55:
+        return "DATAR_LEBAR"
+
+    closes = [x["close"] for x in c15[-30:]]
+    ema20 = calc_ema(closes, 20)
+    if adx15 >= 25:
+        return "TREN_KUAT"
+
+    if abs(price - ema20) / price > 0.001:
+        return "TREN_MERAYAP"
+
+    return "DATAR_LEBAR" if box_width_pct >= 0.55 else "DATAR_SEMPIT"
+
+
+def check_anti_pucuk(symbol, c15, side):
+    last = c15[-1]
+    candle_move_pct = abs(last["close"] - last["open"]) / last["open"] * 100.0 if last["open"] > 0 else 0.0
+    max_spike = 0.65 if "BTC" in symbol else 1.25
+    if candle_move_pct > max_spike:
+        return False, f"Candle terakhir terlalu panjang ({candle_move_pct:.2f}% > {max_spike}%)"
+    anat = analyze_candle_anatomy(last)
+    if side == "LONG" and anat["upper_wick_ratio"] > 0.50:
+        return False, "Ekor atas terlalu panjang (penolakan di puncak)"
+    if side == "SHORT" and anat["lower_wick_ratio"] > 0.50:
+        return False, "Ekor bawah terlalu panjang (penolakan di dasar)"
+    return True, "OK"
+
+
+def generate_entry_signal(symbol, c15, c5, c1h):
+    price = c15[-1]["close"]
+    atr15 = calc_atr(c15, 14)
+    adx15 = calc_adx(c15, 14)
+    ladder = build_ladder_levels(c15, c1h)
+    regime = detect_market_regime(c15, atr15, adx15, ladder)
+    mom = evaluate_momentum(c15, c5)
+
+    closes = [x["close"] for x in c15[-35:]]
+    ema20 = calc_ema(closes, 20)
+
+    if regime == "GEJOLAK_LIAR":
+        return None, f"Regime={regime} (Jarum ekstrem > 2.5x ATR, tunda masuk)"
+
+    if regime == "DATAR_SEMPIT":
+        return None, f"Regime={regime} (Kotak terlalu sempit untuk menutup fee)"
+
+    signal = None
+
+    if regime == "DATAR_LEBAR":
+        box_span = ladder["short_high"] - ladder["short_low"]
+        pos_in_box = (price - ladder["short_low"]) / box_span if box_span > 0 else 0.5
+        if pos_in_box <= 0.25 and (mom["last15_bull"] or mom["c5_bull"]):
+            ok, reason = check_anti_pucuk(symbol, c15, "LONG")
+            if not ok:
+                return None, f"Regime={regime} | {reason}"
+            sl = ladder["short_low"] - (0.35 * atr15)
+            tp15 = ladder["short_low"] + (0.88 * box_span)
+            tp20 = tp15
+            signal = {
+                "side": "LONG",
+                "regime": regime,
+                "entry": price,
+                "sl": sl,
+                "tp15": tp15,
+                "tp20": tp20,
+                "allow_extend": False,
+                "atr": atr15
+            }
+        elif pos_in_box >= 0.75 and (mom["last15_bear"] or mom["c5_bear"]):
+            ok, reason = check_anti_pucuk(symbol, c15, "SHORT")
+            if not ok:
+                return None, f"Regime={regime} | {reason}"
+            sl = ladder["short_high"] + (0.35 * atr15)
+            tp15 = ladder["short_high"] - (0.88 * box_span)
+            tp20 = tp15
+            signal = {
+                "side": "SHORT",
+                "regime": regime,
+                "entry": price,
+                "sl": sl,
+                "tp15": tp15,
+                "tp20": tp20,
+                "allow_extend": False,
+                "atr": atr15
+            }
+
+    else:
+        prev2_high = max(c15[-2]["high"], c15[-3]["high"])
+        prev2_low = min(c15[-2]["low"], c15[-3]["low"])
+
+        if price > ema20 and (price > prev2_high or (mom["last15_bull"] and mom["body_ratio"] >= 0.32 and mom["c5_bull"])):
+            ok, reason = check_anti_pucuk(symbol, c15, "LONG")
+            if not ok:
+                return None, f"Regime={regime} | {reason}"
+            sl = min(ladder["short_low"], price - (1.2 * atr15))
+            tp15 = ladder["day_high"] if ladder["day_high"] > price * 1.0035 else price + (1.8 * atr15)
+            tp20 = ladder["macro_high"] if ladder["macro_high"] > tp15 * 1.002 else tp15 + (1.2 * atr15)
+            signal = {
+                "side": "LONG",
+                "regime": regime,
+                "entry": price,
+                "sl": sl,
+                "tp15": tp15,
+                "tp20": tp20,
+                "allow_extend": (regime == "TREN_KUAT"),
+                "atr": atr15
+            }
+
+        elif price < ema20 and (price < prev2_low or (mom["last15_bear"] and mom["body_ratio"] >= 0.32 and mom["c5_bear"])):
+            ok, reason = check_anti_pucuk(symbol, c15, "SHORT")
+            if not ok:
+                return None, f"Regime={regime} | {reason}"
+            sl = max(ladder["short_high"], price + (1.2 * atr15))
+            tp15 = ladder["day_low"] if ladder["day_low"] < price * 0.9965 else price - (1.8 * atr15)
+            tp20 = ladder["macro_low"] if ladder["macro_low"] < tp15 * 0.998 else tp15 - (1.2 * atr15)
+            signal = {
+                "side": "SHORT",
+                "regime": regime,
+                "entry": price,
+                "sl": sl,
+                "tp15": tp15,
+                "tp20": tp20,
+                "allow_extend": (regime == "TREN_KUAT"),
+                "atr": atr15
+            }
+
+    if not signal:
+        return None, f"Regime={regime} (ADX={adx15:.1f}) -> Belum ada pemicu pantulan/dorongan"
+
+    if signal["side"] == "LONG":
+        reward_pct = ((signal["tp15"] - price) / price) * 100.0
+        risk_pct = ((price - signal["sl"]) / price) * 100.0
+    else:
+        reward_pct = ((price - signal["tp15"]) / price) * 100.0
+        risk_pct = ((signal["sl"] - price) / price) * 100.0
+
+    required_pct = ROUND_TRIP_FEE_PCT + MIN_NET_PROFIT_PCT
+    if reward_pct < required_pct:
+        return None, f"Regime={regime} | Batal: Potensi profit ({reward_pct:.2f}%) < batas fee+min ({required_pct:.2f}%)"
+
+    if risk_pct <= 0 or reward_pct < risk_pct * 1.0:
+        return None, f"Regime={regime} | Batal: Rasio reward ({reward_pct:.2f}%) < risiko SL ({risk_pct:.2f}%)"
+
+    signal["reward_pct"] = reward_pct
+    signal["risk_pct"] = risk_pct
+    return signal, "OK"
+
+
+def manage_active_position(symbol, pos, pos_state, c15, c5, price_prec):
+    price = c15[-1]["close"]
+    atr15 = calc_atr(c15, 14)
+    mom = evaluate_momentum(c15, c5)
+
+    side = pos["side"]
+    entry = pos_state.get("entry", pos["entryPrice"])
+    sl = pos_state.get("sl")
+    tp15 = pos_state.get("tp15")
+    tp20 = pos_state.get("tp20")
+    allow_extend = pos_state.get("allow_extend", False)
+    extended = pos_state.get("extended", False)
+    mid_secured = pos_state.get("mid_secured", False)
+
+    if not sl or not tp15:
+        return pos_state
 
     if side == "LONG":
-        gross_pnl = (price - entry) * qty
+        total_dist = tp15 - entry
+        cur_dist = price - entry
+        progress = cur_dist / total_dist if total_dist > 0 else 0.0
+
+        if not extended and progress >= 0.95:
+            if allow_extend and mom["strong_bull"] and tp20 > tp15:
+                loose_sl = max(entry * 1.0015, price - (0.7 * atr15))
+                update_sl_tp_orders(symbol, side, pos["amt"], new_sl=loose_sl, new_tp=tp20, price_prec=price_prec)
+                pos_state["sl"] = loose_sl
+                pos_state["extended"] = True
+                log_msg(f"{symbol} [15->20] Tenaga masih kuat! Lanjut ke Angka 20 ({tp20:.{price_prec}f}), SL awal longgar {loose_sl:.{price_prec}f}")
+                send_telegram(f"🚀 <b>{symbol} LANJUT KE ANGKA 20</b>\nTenaga dorongan masih kuat di Angka 15.\nTarget baru: {tp20:.{price_prec}f}\nPengaman awal: {loose_sl:.{price_prec}f}")
+            else:
+                close_market_position(symbol, side, pos["amt"])
+                log_msg(f"{symbol} [TUTUP 100% DI 15] Tenaga melandai, profit diamankan penuh di {price:.{price_prec}f}")
+                send_telegram(f"✅ <b>{symbol} TAKE PROFIT 100% (ANGKA 15)</b>\nHarga: {price:.{price_prec}f}\nPnL Berjalan: {pos['unrealizedProfit']:.4f} USDT")
+                return None
+
+        elif extended:
+            if mom["fading_bull"]:
+                tight_sl = max(pos_state["sl"], tp15 * 0.999)
+                if tight_sl > pos_state["sl"]:
+                    update_sl_tp_orders(symbol, side, pos["amt"], new_sl=tight_sl, new_tp=tp20, price_prec=price_prec)
+                    pos_state["sl"] = tight_sl
+                    log_msg(f"{symbol} [KUNCI RAPAT AREA 15] Tenaga mulai melemah, SL dikunci rapat ke {tight_sl:.{price_prec}f}")
+
+        elif not mid_secured and progress >= 0.60:
+            if mom["strong_bear"]:
+                close_market_position(symbol, side, pos["amt"])
+                log_msg(f"{symbol} [PENGAMAN 60%] Tenaga berbalik deras di tengah jalan! Tutup awal di {price:.{price_prec}f}")
+                send_telegram(f"🛡️ <b>{symbol} PENGAMAN TENGAH JALAN (60%)</b>\nTenaga berbalik deras menuju Angka 10.\nPosisi ditutup aman di {price:.{price_prec}f}")
+                return None
+            else:
+                be_sl = entry * 1.0012
+                if be_sl > sl:
+                    update_sl_tp_orders(symbol, side, pos["amt"], new_sl=be_sl, new_tp=tp15, price_prec=price_prec)
+                    pos_state["sl"] = be_sl
+                    pos_state["mid_secured"] = True
+                    log_msg(f"{symbol} [60% JALAN] Konsolidasi sehat, SL digeser aman ke Break-Even+ ({be_sl:.{price_prec}f})")
+
     else:
-        gross_pnl = (entry - price) * qty
+        total_dist = entry - tp15
+        cur_dist = entry - price
+        progress = cur_dist / total_dist if total_dist > 0 else 0.0
 
-    notional_entry = entry * qty
-    notional_exit = price * qty
-    est_fee = (notional_entry + notional_exit) * (ROUND_TRIP_FEE_PCT / 2.0)
-    net_pnl = gross_pnl - est_fee
-
-    stats = state["stats"]
-    stats["total_trades"] += 1
-    stats["total_fees_usdt"] += est_fee
-    stats["net_pnl_usdt"] += net_pnl
-    if net_pnl >= 0:
-        stats["wins"] += 1
-        stats["gross_profit_usdt"] += net_pnl
-    else:
-        stats["losses"] += 1
-        stats["gross_loss_usdt"] += abs(net_pnl)
-
-    state["history"].append({
-        "time": now_wib(),
-        "symbol": symbol,
-        "side": side,
-        "regime": tracked.get("regime", "-"),
-        "entry": round(entry, 6),
-        "exit": round(price, 6),
-        "net_pnl": round(net_pnl, 4),
-        "reason": reason
-    })
-    state["positions"].pop(symbol, None)
-
-    msg = (
-        f"<b>TUTUP POSISI {symbol} ({side})</b>\n"
-        f"Alasan: {reason}\n"
-        f"Entry: <code>{entry:.6f}</code> -> Exit: <code>{price:.6f}</code>\n"
-        f"Net PnL (setelah fee): <b>{net_pnl:+.4f} USDT</b>"
-    )
-    print(f"[{now_wib()}] {msg.replace('<b>', '').replace('</b>', '').replace('<code>', '').replace('</code>', '')}")
-    send_telegram(msg)
-    return True
-
-
-def manage_active_position(symbol, pos_live, df_15m, df_5m, state, specs):
-    price = float(df_5m.iloc[-1]["close"])
-    atr = float(df_15m.iloc[-2]["atr"])
-    side = pos_live["side"]
-    entry = pos_live["entryPrice"]
-
-    tracked = state["positions"].get(symbol)
-    if not tracked:
-        # Jika posisi dibuka manual atau state baru, buat pelacakan default berbasis ATR
-        if side == "LONG":
-            tracked = {
-                "symbol": symbol,
-                "side": side,
-                "regime": "SYNC_LIVE",
-                "entry": entry,
-                "target_15": entry + 2.0 * atr,
-                "target_20": entry + 3.5 * atr,
-                "stop_loss": entry - 1.3 * atr,
-                "allow_extend_20": True,
-                "extended_to_20": False,
-                "atr": atr
-            }
-        else:
-            tracked = {
-                "symbol": symbol,
-                "side": side,
-                "regime": "SYNC_LIVE",
-                "entry": entry,
-                "target_15": entry - 2.0 * atr,
-                "target_20": entry - 3.5 * atr,
-                "stop_loss": entry + 1.3 * atr,
-                "allow_extend_20": True,
-                "extended_to_20": False,
-                "atr": atr
-            }
-        state["positions"][symbol] = tracked
-
-    sl = float(tracked["stop_loss"])
-    t15 = float(tracked["target_15"])
-    t20 = float(tracked["target_20"])
-    extended = bool(tracked.get("extended_to_20", False))
-
-    # 1. Cek Stop Loss / Trailing Stop
-    if (side == "LONG" and price <= sl) or (side == "SHORT" and price >= sl):
-        reason = "Trailing Stop Profit Tercapai" if extended else "Stop Loss Tersentuh"
-        close_position_and_record(symbol, pos_live, tracked, price, reason, state, specs)
-        return
-
-    # 2. Cek Target Akhir (Angka 20 jika mode lanjut aktif)
-    if extended:
-        if (side == "LONG" and price >= t20) or (side == "SHORT" and price <= t20):
-            close_position_and_record(symbol, pos_live, tracked, price, "Target Utama Angka 20 Tercapai (100%)", state, specs)
-            return
-
-        # Jika sudah mode lanjut ke 20, perketat SL ke area Angka 15 begitu tenaga mulai melandai
-        if not check_momentum_strength(df_15m, df_5m, side):
-            if side == "LONG":
-                tight_sl = max(sl, t15 - 0.15 * atr)
-                if tight_sl > sl:
-                    tracked["stop_loss"] = tight_sl
-                    print(f"[{now_wib()}] {symbol}: Tenaga mulai melandai menuju 20, SL dikunci rapat ke {tight_sl:.6f}")
+        if not extended and progress >= 0.95:
+            if allow_extend and mom["strong_bear"] and tp20 < tp15:
+                loose_sl = min(entry * 0.9985, price + (0.7 * atr15))
+                update_sl_tp_orders(symbol, side, pos["amt"], new_sl=loose_sl, new_tp=tp20, price_prec=price_prec)
+                pos_state["sl"] = loose_sl
+                pos_state["extended"] = True
+                log_msg(f"{symbol} [15->20] Tenaga turun masih kuat! Lanjut ke Angka 20 ({tp20:.{price_prec}f}), SL awal longgar {loose_sl:.{price_prec}f}")
+                send_telegram(f"🚀 <b>{symbol} LANJUT KE ANGKA 20</b>\nTenaga dorongan turun masih kuat di Angka 15.\nTarget baru: {tp20:.{price_prec}f}\nPengaman awal: {loose_sl:.{price_prec}f}")
             else:
-                tight_sl = min(sl, t15 + 0.15 * atr)
-                if tight_sl < sl:
-                    tracked["stop_loss"] = tight_sl
-                    print(f"[{now_wib()}] {symbol}: Tenaga mulai melandai menuju 20, SL dikunci rapat ke {tight_sl:.6f}")
-        return
+                close_market_position(symbol, side, pos["amt"])
+                log_msg(f"{symbol} [TUTUP 100% DI 15] Tenaga melandai, profit diamankan penuh di {price:.{price_prec}f}")
+                send_telegram(f"✅ <b>{symbol} TAKE PROFIT 100% (ANGKA 15)</b>\nHarga: {price:.{price_prec}f}\nPnL Berjalan: {pos['unrealizedProfit']:.4f} USDT")
+                return None
 
-    # 3. Cek Sentuhan Tujuan Pertama (Angka 15)
-    reached_15 = (side == "LONG" and price >= t15) or (side == "SHORT" and price <= t15)
-    if reached_15:
-        strong_now = check_momentum_strength(df_15m, df_5m, side)
-        if tracked.get("allow_extend_20", False) and strong_now:
-            # Lanjut ke Angka 20 dengan pengaman longgar sementara (0.7x ATR) agar tidak kena koreksi kecil
-            tracked["extended_to_20"] = True
-            if side == "LONG":
-                tracked["stop_loss"] = max(sl, price - 0.7 * atr)
+        elif extended:
+            if mom["fading_bear"]:
+                tight_sl = min(pos_state["sl"], tp15 * 1.001)
+                if tight_sl < pos_state["sl"]:
+                    update_sl_tp_orders(symbol, side, pos["amt"], new_sl=tight_sl, new_tp=tp20, price_prec=price_prec)
+                    pos_state["sl"] = tight_sl
+                    log_msg(f"{symbol} [KUNCI RAPAT AREA 15] Tenaga turun mulai melemah, SL dikunci rapat ke {tight_sl:.{price_prec}f}")
+
+        elif not mid_secured and progress >= 0.60:
+            if mom["strong_bull"]:
+                close_market_position(symbol, side, pos["amt"])
+                log_msg(f"{symbol} [PENGAMAN 60%] Tenaga berbalik naik deras di tengah jalan! Tutup awal di {price:.{price_prec}f}")
+                send_telegram(f"🛡️ <b>{symbol} PENGAMAN TENGAH JALAN (60%)</b>\nTenaga berbalik deras menuju Angka 10.\nPosisi ditutup aman di {price:.{price_prec}f}")
+                return None
             else:
-                tracked["stop_loss"] = min(sl, price + 0.7 * atr)
-            msg = (
-                f"<b>LANJUT TARGET 15 -> 20 ({symbol} {side})</b>\n"
-                f"Harga menyentuh <code>{price:.6f}</code> dengan tenaga masih kuat.\n"
-                f"Target baru: <code>{t20:.6f}</code> | Pengaman awal: <code>{tracked['stop_loss']:.6f}</code>"
-            )
-            print(f"[{now_wib()}] {symbol}: Lanjut target ke Angka 20 ({t20:.6f}), SL sementara {tracked['stop_loss']:.6f}")
-            send_telegram(msg)
-        else:
-            close_position_and_record(symbol, pos_live, tracked, price, "Target Angka 15 Tercapai (Tutup 100%)", state, specs)
-        return
+                be_sl = entry * 0.9988
+                if be_sl < sl:
+                    update_sl_tp_orders(symbol, side, pos["amt"], new_sl=be_sl, new_tp=tp15, price_prec=price_prec)
+                    pos_state["sl"] = be_sl
+                    pos_state["mid_secured"] = True
+                    log_msg(f"{symbol} [60% JALAN] Konsolidasi sehat, SL digeser aman ke Break-Even+ ({be_sl:.{price_prec}f})")
 
-    # 4. Pengaman Tengah Jalan (60% Perjalanan Menuju Angka 15)
-    total_dist = abs(t15 - entry)
-    if total_dist > 0:
-        progressed = (price - entry) if side == "LONG" else (entry - price)
-        progress_ratio = progressed / total_dist
-
-        if progress_ratio >= 0.60:
-            # Geser minimal ke titik impas + fee (Break-Even Plus) agar tidak pernah berbalik rugi
-            if side == "LONG":
-                be_plus = entry * (1 + ROUND_TRIP_FEE_PCT + 0.0005)
-                if be_plus > sl:
-                    tracked["stop_loss"] = be_plus
-                    print(f"[{now_wib()}] {symbol}: Perjalanan {progress_ratio*100:.0f}%, SL digeser ke Break-Even+ {be_plus:.6f}")
-            else:
-                be_plus = entry * (1 - ROUND_TRIP_FEE_PCT - 0.0005)
-                if be_plus < sl:
-                    tracked["stop_loss"] = be_plus
-                    print(f"[{now_wib()}] {symbol}: Perjalanan {progress_ratio*100:.0f}%, SL digeser ke Break-Even+ {be_plus:.6f}")
-
-            # Jika di >= 60% jalan tenaga berbalik deras mau pulang ke Angka 10, tutup lebih awal
-            if check_reversal_danger(df_15m, df_5m, side):
-                close_position_and_record(
-                    symbol, pos_live, tracked, price,
-                    f"Pengaman 60% Jalan: Tenaga Berbalik Deras ({progress_ratio*100:.0f}%)",
-                    state, specs
-                )
+    return pos_state
 
 
-# ==============================================================================
-# EKSEKUSI UTAMA (CRON-JOB SETIAP 5 MENIT)
-# ==============================================================================
 def run():
-    print(f"=== MEMULAI PUTARAN BOT TRADING ({now_wib()}) ===")
+    log_msg("=== MEMULAI PUTARAN BOT TRADING (6-WAJAH PASAR | AUTO-RETRY) ===")
     if not API_KEY or not SECRET_KEY:
-        print("ERROR: BINGX_API_KEY atau BINGX_SECRET_KEY belum diatur di environment/secrets.")
+        log_msg("ERROR: BINGX_API_KEY atau BINGX_SECRET_KEY belum diatur.")
         return
 
     state = load_state()
-    available_usdt, equity_usdt = get_account_balance()
-    print(f"[{now_wib()}] Saldo Tersedia: {available_usdt:.4f} USDT | Ekuitas: {equity_usdt:.4f} USDT")
+    avail_usdt, equity_usdt = get_account_balance()
+    log_msg(f"Saldo Tersedia: {avail_usdt:.4f} USDT | Ekuitas: {equity_usdt:.4f} USDT")
 
     specs = get_contract_specs()
-    open_positions = get_open_positions()
+    active_positions = get_open_positions()
 
-    # Bersihkan state lokal jika ada posisi yang sudah tertutup manual di aplikasi BingX
-    for sym in list(state["positions"].keys()):
-        if sym not in open_positions:
-            print(f"[{now_wib()}] Sinkronisasi: {sym} sudah tidak aktif di BingX, menghapus dari pelacakan lokal.")
-            state["positions"].pop(sym, None)
-
-    for symbol in SYMBOLS:
-        lev = LEVERAGE_MAP[symbol]
-        setup_margin_and_leverage(symbol, lev)
-
-        df_5m = get_klines(symbol, "5m", limit=100)
-        df_15m = get_klines(symbol, "15m", limit=120)
-        df_1h = get_klines(symbol, "1h", limit=100)
-
-        if df_5m.empty or df_15m.empty or df_1h.empty:
-            print(f"[{now_wib()}] {symbol}: Data candle tidak lengkap, melewati putaran ini.")
-            continue
-
-        df_5m = compute_indicators(df_5m)
-        df_15m = compute_indicators(df_15m)
-        df_1h = compute_indicators(df_1h)
-
-        # Jika posisi sudah terbuka di koin ini, kelola manajemen keluarnya
-        if symbol in open_positions:
-            print(f"[{now_wib()}] {symbol}: Mengelola posisi aktif {open_positions[symbol]['side']}...")
-            manage_active_position(symbol, open_positions[symbol], df_15m, df_5m, state, specs)
-            continue
-
-        # Jika belum ada posisi, cek apakah masih di bawah batas maksimal posisi terbuka
-        if len(open_positions) >= MAX_OPEN_POSITIONS:
-            print(f"[{now_wib()}] {symbol}: Batas maksimal {MAX_OPEN_POSITIONS} posisi terbuka tercapai.")
-            continue
-
-        plan, status_msg = generate_trade_plan(symbol, df_15m, df_5m, df_1h)
-        print(f"[{now_wib()}] {symbol}: {status_msg}")
-
-        if plan:
-            # Hitung ukuran posisi berdasarkan 25% dari ekuitas saat ini
-            margin_alloc = min(equity_usdt * RISK_PER_TRADE, available_usdt * 0.95)
-            if margin_alloc < 1.5:
-                print(f"[{now_wib()}] {symbol}: Margin alokasi ({margin_alloc:.2f} USDT) terlalu kecil untuk eksekusi.")
-                continue
-
-            notional_value = margin_alloc * lev
-            raw_qty = notional_value / plan["entry"]
-
-            sym_spec = specs.get(symbol, {"quantityPrecision": 3, "tradeMinQuantity": 0.001})
-            qty_prec = sym_spec["quantityPrecision"]
-            min_qty = sym_spec["tradeMinQuantity"]
-            qty = round(raw_qty, qty_prec)
-
-            if qty < min_qty:
-                print(f"[{now_wib()}] {symbol}: Qty ({qty}) di bawah minimum kontrak ({min_qty}).")
-                continue
-
-            order_side = "BUY" if plan["side"] == "LONG" else "SELL"
-            res = place_market_order(symbol, order_side, plan["side"], qty)
-
-            if res.get("code") == 0:
-                state["positions"][symbol] = plan
-                open_positions[symbol] = {"side": plan["side"], "qty": qty, "entryPrice": plan["entry"]}
-                available_usdt -= margin_alloc
-
-                msg = (
-                    f"<b>BUKA POSISI {symbol} ({plan['side']} {lev}x ISOLATED)</b>\n"
-                    f"Wajah Pasar: <b>{plan['regime']}</b>\n"
-                    f"Harga Masuk: <code>{plan['entry']:.6f}</code> | Qty: <code>{qty}</code>\n"
-                    f"Target 15: <code>{plan['target_15']:.6f}</code> | Target 20: <code>{plan['target_20']:.6f}</code>\n"
-                    f"Stop Loss: <code>{plan['stop_loss']:.6f}</code>\n"
-                    f"Est. Net Profit (setelah fee): <b>+{plan['net_reward_pct']*100:.2f}%</b>"
-                )
-                print(f"[{now_wib()}] {msg.replace('<b>', '').replace('</b>', '').replace('<code>', '').replace('</code>', '')}")
-                send_telegram(msg)
+    for sym in list(state.get("positions", {}).keys()):
+        if sym not in active_positions:
+            closed_info = state["positions"].pop(sym)
+            pnl_est = equity_usdt - closed_info.get("equity_before", equity_usdt)
+            stats = state.setdefault("stats", {"total_trades": 0, "wins": 0, "losses": 0, "gross_pnl": 0.0, "total_fees": 0.0, "net_pnl": 0.0})
+            stats["total_trades"] += 1
+            if pnl_est >= 0:
+                stats["wins"] += 1
             else:
-                print(f"[{now_wib()}] {symbol}: Gagal buka order BingX -> {res}")
+                stats["losses"] += 1
+            stats["net_pnl"] += pnl_est
+            win_rate = (stats["wins"] / stats["total_trades"] * 100.0) if stats["total_trades"] > 0 else 0.0
+            summary_line = (
+                f"TUTUP {sym} ({closed_info.get('side')}) | Regime={closed_info.get('regime')} | "
+                f"Perubahan Ekuitas={pnl_est:+.4f} USDT | Total Trade={stats['total_trades']} | "
+                f"WinRate={win_rate:.1f}% | NetPnL Kumulatif={stats['net_pnl']:+.4f} USDT"
+            )
+            log_msg(summary_line)
+            append_weekly_report(summary_line)
+            send_telegram(f"📊 <b>AUDIT TRANSAKSI SELESAI ({sym})</b>\n{summary_line}")
 
-    _, latest_equity = get_account_balance()
-    if latest_equity <= 0:
-        latest_equity = equity_usdt
-    update_weekly_report(state, latest_equity)
+    for idx, sym in enumerate(SYMBOLS):
+        if idx > 0:
+            time.sleep(0.35)
+
+        c15, err15 = get_klines(sym, "15m", 120)
+        time.sleep(0.25)
+        c5, err5 = get_klines(sym, "5m", 80)
+        time.sleep(0.25)
+        c1h, err1h = get_klines(sym, "1h", 60)
+
+        if not c15 or not c5 or not c1h:
+            log_msg(f"{sym}: Gagal ambil candle setelah 4x retry (15m={err15}, 5m={err5}, 1h={err1h}), melewati putaran ini.")
+            continue
+
+        spec = specs.get(sym, {"quantityPrecision": 3, "pricePrecision": 4, "minQty": 0.001, "minUSDT": 5.0})
+        price_prec = spec["pricePrecision"]
+        qty_prec = spec["quantityPrecision"]
+
+        if sym in active_positions:
+            pos = active_positions[sym]
+            pos_state = state["positions"].get(sym, {
+                "entry": pos["entryPrice"],
+                "side": pos["side"],
+                "sl": None,
+                "tp15": None,
+                "tp20": None,
+                "allow_extend": False,
+                "extended": False,
+                "mid_secured": False
+            })
+            updated = manage_active_position(sym, pos, pos_state, c15, c5, price_prec)
+            if updated is None:
+                state["positions"].pop(sym, None)
+            else:
+                state["positions"][sym] = updated
+            continue
+
+        if len(active_positions) >= MAX_OPEN_POSITIONS:
+            log_msg(f"{sym}: Slot posisi penuh ({len(active_positions)}/{MAX_OPEN_POSITIONS}).")
+            continue
+
+        signal, reason = generate_entry_signal(sym, c15, c5, c1h)
+        if not signal:
+            log_msg(f"{sym}: {reason}")
+            continue
+
+        leverage = LEVERAGE_MAP.get(sym, 4)
+        ensure_margin_and_leverage(sym, leverage)
+
+        avail_usdt, equity_usdt = get_account_balance()
+        margin_to_use = equity_usdt * RISK_PER_TRADE
+        if avail_usdt < margin_to_use:
+            margin_to_use = avail_usdt * 0.95
+
+        notional = margin_to_use * leverage
+        if notional < spec["minUSDT"]:
+            log_msg(f"{sym}: Notional ({notional:.2f} USDT) di bawah minimal kontrak ({spec['minUSDT']} USDT).")
+            continue
+
+        entry_price = signal["entry"]
+        raw_qty = notional / entry_price
+        factor = 10 ** qty_prec
+        qty = math.floor(raw_qty * factor) / factor
+
+        if qty < spec["minQty"]:
+            log_msg(f"{sym}: Quantity ({qty}) di bawah minQty ({spec['minQty']}).")
+            continue
+
+        order_side = "BUY" if signal["side"] == "LONG" else "SELL"
+        res = place_market_order(
+            symbol=sym,
+            side=order_side,
+            position_side=signal["side"],
+            quantity=qty,
+            stop_loss=signal["sl"],
+            take_profit=signal["tp15"],
+            price_prec=price_prec
+        )
+
+        if res and res.get("code") == 0:
+            state["positions"][sym] = {
+                "entry": entry_price,
+                "side": signal["side"],
+                "regime": signal["regime"],
+                "sl": round(signal["sl"], price_prec),
+                "tp15": round(signal["tp15"], price_prec),
+                "tp20": round(signal["tp20"], price_prec),
+                "allow_extend": signal["allow_extend"],
+                "extended": False,
+                "mid_secured": False,
+                "equity_before": equity_usdt,
+                "opened_at": now_wib().strftime("%Y-%m-%d %H:%M:%S WIB")
+            }
+            active_positions[sym] = {"side": signal["side"], "amt": qty}
+            msg = (
+                f"BUKA {signal['side']} {sym} | Regime={signal['regime']} | Qty={qty} | "
+                f"Entry={entry_price:.{price_prec}f} | SL={signal['sl']:.{price_prec}f} | "
+                f"TP15={signal['tp15']:.{price_prec}f} | TP20={signal['tp20']:.{price_prec}f} | "
+                f"EstProfit={signal['reward_pct']:.2f}% (Fee={ROUND_TRIP_FEE_PCT:.2f}%)"
+            )
+            log_msg(msg)
+            append_weekly_report(msg)
+            send_telegram(
+                f"🟢 <b>ORDER BARU: {signal['side']} {sym} ({leverage}x {MARGIN_MODE})</b>\n"
+                f"Wajah Pasar: <b>{signal['regime']}</b>\n"
+                f"Entry: {entry_price:.{price_prec}f}\n"
+                f"Stop Loss: {signal['sl']:.{price_prec}f} (-{signal['risk_pct']:.2f}%)\n"
+                f"Target 15: {signal['tp15']:.{price_prec}f} (+{signal['reward_pct']:.2f}%)\n"
+                f"Target 20: {signal['tp20']:.{price_prec}f}"
+            )
+        else:
+            log_msg(f"{sym}: Gagal eksekusi order -> {res}")
+
     save_state(state)
-    print(f"=== SELESAI PUTARAN BOT TRADING ({now_wib()}) ===")
+    log_msg("=== SELESAI PUTARAN BOT TRADING ===")
 
 
 if __name__ == "__main__":
