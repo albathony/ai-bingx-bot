@@ -51,3 +51,4 @@
 [08/12 16:10 WIB] SKIP BTC/USDT:USDT: Rentang candle ekstrem (518.5000000 > 2.2x ATR).
 [08/12 21:45 WIB] SKIP BTC/USDT:USDT: Rentang candle ekstrem (643.0000000 > 2.2x ATR).
 [08/12 21:50 WIB] SKIP BTC/USDT:USDT: Rentang candle ekstrem (643.0000000 > 2.2x ATR).
+[08/12 21:56 WIB] SKIP BTC/USDT:USDT: Rentang candle ekstrem (643.0000000 > 2.2x ATR).
