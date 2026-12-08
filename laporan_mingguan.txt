@@ -48,3 +48,4 @@
 [07/12 11:11 WIB] MASUK LONG [Skor:85] BTC/USDT:USDT Qty:0.0008 @ 47180.2 | Batas Patah SL:46000.7 | Tren naik kuat di 1h dan 2h, harga memantul sehat di atas EMA20 dengan konfirmasi struktur breakout.
 [08/12 16:01 WIB] SKIP BTC/USDT:USDT: Rentang candle ekstrem (518.5000000 > 2.2x ATR).
 [08/12 16:06 WIB] SKIP BTC/USDT:USDT: Rentang candle ekstrem (518.5000000 > 2.2x ATR).
+[08/12 16:10 WIB] SKIP BTC/USDT:USDT: Rentang candle ekstrem (518.5000000 > 2.2x ATR).
