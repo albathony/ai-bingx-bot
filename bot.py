@@ -753,7 +753,7 @@ def run():
         time.sleep(0.3)
         c5 = get_klines(sym, "5m", 60)
         time.sleep(0.3)
-        c1h = get_klines(sym, "1H", 80)
+        c1h = get_klines(sym, "1h", 80)
         time.sleep(0.3)
 
         if not c15 or not c5 or not c1h:
