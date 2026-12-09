@@ -1,8 +1,8 @@
 ============================================================
-LAPORAN AUDIT BOT TRADING BINGX (UPDATE: 2026-12-09 19:45:52 WIB)
+LAPORAN AUDIT BOT TRADING BINGX (UPDATE: 2026-12-09 19:50:48 WIB)
 ============================================================
-Modal Awal Uji Coba   : 21.5652 USDT
-Ekuitas Saat Ini      : 21.5652 USDT
+Modal Awal Uji Coba   : 21.5148 USDT
+Ekuitas Saat Ini      : 21.5148 USDT
 Pertumbuhan Bersih    : +0.00%
 Total Transaksi Tutup : 0 (Menang: 0 | Kalah: 0)
 Win Rate              : 0.00%
