@@ -1,8 +1,8 @@
 ============================================================
-LAPORAN AUDIT BOT TRADING BINGX (UPDATE: 2026-12-09 15:31:02 WIB)
+LAPORAN AUDIT BOT TRADING BINGX (UPDATE: 2026-12-09 15:35:45 WIB)
 ============================================================
-Modal Awal Uji Coba   : 20.6185 USDT
-Ekuitas Saat Ini      : 20.6185 USDT
+Modal Awal Uji Coba   : 20.6788 USDT
+Ekuitas Saat Ini      : 20.6788 USDT
 Pertumbuhan Bersih    : +0.00%
 Total Transaksi Tutup : 0 (Menang: 0 | Kalah: 0)
 Win Rate              : 0.00%
@@ -13,5 +13,4 @@ Net PnL Tercatat      : +0.0000 USDT
 
 RIWAYAT TRANSAKSI TERAKHIR:
 ------------------------------------------------------------
-[2026-12-09 15:30:59 WIB] BUKA LONG BTC-USDT | Regime=TREN_MERAYAP | Qty=0.0005 | Entry=48096.6 | SL=47717.3 | TP15=48577.4 | EstProfit=1.00% (Fee=0.10%)
 ============================================================
