@@ -1,10 +1,10 @@
 ==========================================================
 LAPORAN AUDIT BOT TRADING BINGX (6 WAJAH PASAR DINAMIS)
-UPDATE TERAKHIR   : 2026-12-10 01:55:54 WIB
+UPDATE TERAKHIR   : 2026-12-10 02:01:09 WIB
 ==========================================================
-Modal Awal Uji Coba : 21.5882 USDT
-Ekuitas Saat Ini    : 21.5882 USDT
-Saldo Tersedia      : 16.1776 USDT
+Modal Awal Uji Coba : 21.7879 USDT
+Ekuitas Saat Ini    : 21.7879 USDT
+Saldo Tersedia      : 16.7383 USDT
 ----------------------------------------------------------
 Total Transaksi Tutup : 0 (Menang: 0 | Kalah: 0)
 Win Rate              : 0.00%
