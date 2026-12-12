@@ -1,15 +1,9 @@
-==================================================
-   LAPORAN BOT PEMINDAI TREN TEKNIKAL (1 SLOT)    
-==================================================
-UPDATE TERAKHIR       : 2026-12-12 20:26:23 WIB
-Modal Awal Tercatat   : 16.4222 USDT
-Ekuitas Saat Ini      : 16.4222 USDT
-Saldo Tersedia        : 16.4222 USDT
-Pertumbuhan Bersih    : +0.0000 USDT (+0.00%)
-Slot Posisi Aktif     : 0/1
-Total Transaksi Tutup : 0 (Menang: 0 | Kalah: 0)
-Win Rate              : 0.0%
---------------------------------------------------
-RIWAYAT 10 TRANSAKSI TERAKHIR:
-- Belum ada transaksi tertutup sejak pencatatan dimulai.
-==================================================
+==========================================
+   LAPORAN BOT PEMINDAI TREN TEKNIKAL     
+==========================================
+UPDATE TERAKHIR : 2026-12-12 20:31:00 WIB
+Saldo Tersedia  : 0.0000 USDT
+Ekuitas Saat Ini: 0.0000 USDT
+Slot Aktif      : 0/1
+Radar Pemindai  : Top 100 Koin (Vol >= 1,000,000 USDT)
+==========================================
