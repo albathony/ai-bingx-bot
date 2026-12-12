@@ -13,7 +13,7 @@ SECRET_KEY = os.environ.get("BINGX_SECRET_KEY", "").strip()
 TG_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
 TG_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
 
-BASE_URL = "https://bingx.com"
+BASE_URL = "https://" + "open-api." + "bingx.com"
 STATE_FILE = "bot_state.json"
 REPORT_FILE = "laporan_mingguan.txt"
 
@@ -35,7 +35,7 @@ def send_telegram(msg):
     if not TG_TOKEN or not TG_CHAT_ID:
         return
     try:
-        url = f"https://telegram.org{TG_TOKEN}/sendMessage"
+        url = "https://" + "api." + f"telegram.org/bot{TG_TOKEN}/sendMessage"
         requests.post(url, json={"chat_id": TG_CHAT_ID, "text": msg}, timeout=10)
     except Exception:
         pass
@@ -197,16 +197,13 @@ def evaluate_coin_trend(symbol):
     if price <= 0 or atr <= 0 or adx < 25.0:
         return None
 
-    # Cek lonjakan jarum ekstrem (> 2.5x ATR)
     if (c_last["high"] - c_last["low"]) > 2.5 * atr:
         return None
 
-    # Struktur 12 candle terakhir
     recent = df_15m.iloc[-14:-2]
     swing_high = float(recent["high"].max())
     swing_low = float(recent["low"].min())
 
-    # Tren Naik Kuat (1h + 15m selaras)
     bull_1h = (h_last["close"] > h_last["ema20"] > h_last["ema50"]) and (h_last["ema50"] > h_prev["ema50"])
     bull_15m = (
         (c_last["close"] > c_last["ema20"] > c_last["ema50"])
@@ -233,7 +230,6 @@ def evaluate_coin_trend(symbol):
                 "score": score,
             }
 
-    # Tren Turun Kuat (1h + 15m selaras)
     bear_1h = (h_last["close"] < h_last["ema20"] < h_last["ema50"]) and (h_last["ema50"] < h_prev["ema50"])
     bear_15m = (
         (c_last["close"] < c_last["ema20"] < c_last["ema50"])
@@ -287,7 +283,6 @@ def place_protection_orders(symbol, direction, qty, sl_price, tp_price, price_pr
     sl_str = f"{sl_price:.{price_prec}f}"
     tp_str = f"{tp_price:.{price_prec}f}"
 
-    # Pasang Stop Loss wajib (coba One-Way dulu, lalu Hedge jika perlu)
     sl_params = {
         "symbol": symbol,
         "side": close_side,
@@ -302,7 +297,6 @@ def place_protection_orders(symbol, direction, qty, sl_price, tp_price, price_pr
         sl_params["workingType"] = "CONTRACT_PRICE"
         res_sl = bingx_request("POST", "/openApi/swap/v2/trade/order", sl_params, signed=True)
 
-    # Pasang Take Profit
     tp_params = {
         "symbol": symbol,
         "side": close_side,
@@ -336,7 +330,6 @@ def open_position(signal, equity, contracts_info):
         print(f"[SKIP LOT] {sym} ukuran lot ({qty}) di bawah minimal bursa.")
         return False
 
-    # Kirim order BUY / SELL sesuai standar BingX
     order_params = {
         "symbol": sym,
         "side": signal["order_side"],
@@ -345,7 +338,6 @@ def open_position(signal, equity, contracts_info):
     }
     res = bingx_request("POST", "/openApi/swap/v2/trade/order", order_params, signed=True)
     if res.get("code") != 0:
-        # Fallback jika akun memakai Hedge Mode
         order_params["positionSide"] = signal["direction"]
         res = bingx_request("POST", "/openApi/swap/v2/trade/order", order_params, signed=True)
 
@@ -393,7 +385,6 @@ def manage_active_position(pos, contracts_info):
     prec = contracts_info[sym]["pricePrecision"]
     qty = abs(amt)
 
-    # Geser maju SL (Trailing ATR) jika sudah profit > 1.5x ATR
     if direction == "LONG" and (mark_price - entry_price) > (1.5 * atr):
         new_sl = max(entry_price * 1.001, mark_price - (1.2 * atr))
         for o in orders:
