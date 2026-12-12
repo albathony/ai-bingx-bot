@@ -201,17 +201,14 @@ def calc_technical_tp(direction, price, atr, sl_dist, df_15m, df_1h):
     hist_1h = df_1h.iloc[-36:-1]
 
     if direction == "LONG":
-        # 1. Proyeksi tangga gelombang terakhir (Measured Move 15m)
         wave_low = float(hist_15m["low"].min())
         wave_high = float(hist_15m["high"].max())
         recent_low = float(df_15m.iloc[-12:-2]["low"].min())
         measured_target = recent_low + (wave_high - wave_low)
 
-        # 2. Cari atap resistance terdekat di atas harga (dari 15m & 1h)
         ceilings = []
         for lvl in [wave_high, float(hist_1h["high"].max())]:
             if lvl > price + (1.2 * atr):
-                # Pasang TP sedikit di bawah garis atap (buffer 0.25x ATR) agar tereksekusi sebelum memantul
                 ceilings.append(lvl - (0.25 * atr))
 
         if ceilings:
@@ -222,23 +219,19 @@ def calc_technical_tp(direction, price, atr, sl_dist, df_15m, df_1h):
             struct_tp = price + (2.4 * atr)
 
         tp_dist = struct_tp - price
-        # Pastikan minimal RR sehat (1.35x SL) dan tidak terlalu jauh melampaui struktur (maks 3.2x ATR)
         tp_dist = max(tp_dist, 1.35 * sl_dist)
         tp_dist = min(tp_dist, max(3.2 * atr, 2.0 * sl_dist))
         return price + tp_dist, tp_dist
 
     else:
-        # 1. Proyeksi tangga gelombang turun terakhir (Measured Move 15m)
         wave_high = float(hist_15m["high"].max())
         wave_low = float(hist_15m["low"].min())
         recent_high = float(df_15m.iloc[-12:-2]["high"].max())
         measured_target = recent_high - (wave_high - wave_low)
 
-        # 2. Cari lantai support terdekat di bawah harga (dari 15m & 1h)
         floors = []
         for lvl in [wave_low, float(hist_1h["low"].min())]:
             if lvl < price - (1.2 * atr):
-                # Pasang TP sedikit di atas garis lantai (buffer 0.25x ATR) agar tersentuh sebelum memantul
                 floors.append(lvl + (0.25 * atr))
 
         if floors:
@@ -282,8 +275,13 @@ def evaluate_coin_trend(symbol):
     if (recent_vols <= 0).any() or (df_15m.iloc[-2]["high"] == df_15m.iloc[-2]["low"]):
         return None
 
-    # Tolak lonjakan jarum ekstrem (> 2.5x ATR)
-    if (c_last["high"] - c_last["low"]) > 2.5 * atr:
+    # 1. Anti-kejar candle kelelahan: tolak candle pemicu yang sudah memanjang (> 1.6x ATR)
+    candle_range = float(c_last["high"] - c_last["low"])
+    if candle_range <= 0 or candle_range > 1.6 * atr:
+        return None
+
+    # 2. Anti-overextended: tolak entry jika harga sudah terlanjur jauh dari EMA 20 (> 1.8x ATR)
+    if abs(price - float(c_last["ema20"])) > 1.8 * atr:
         return None
 
     recent = df_15m.iloc[-14:-2]
@@ -292,10 +290,14 @@ def evaluate_coin_trend(symbol):
 
     # Tren Naik Kuat (1h + 15m selaras)
     bull_1h = (h_last["close"] > h_last["ema20"] > h_last["ema50"]) and (h_last["ema50"] > h_prev["ema50"])
+    # 3. Anti-ekor penolakan atas: ekor atas candle pemicu wajib < 35% rentang candle
+    upper_wick = float(c_last["high"] - max(c_last["open"], c_last["close"]))
     bull_15m = (
         (c_last["close"] > c_last["ema20"] > c_last["ema50"])
         and (c_last["plus_di"] > c_last["minus_di"])
         and (c_last["close"] > c_prev["high"])
+        and (c_last["close"] > c_last["open"])
+        and ((upper_wick / candle_range) < 0.35)
     )
 
     if bull_1h and bull_15m and (42.0 <= rsi <= 68.0):
@@ -321,10 +323,14 @@ def evaluate_coin_trend(symbol):
 
     # Tren Turun Kuat (1h + 15m selaras)
     bear_1h = (h_last["close"] < h_last["ema20"] < h_last["ema50"]) and (h_last["ema50"] < h_prev["ema50"])
+    # 3. Anti-ekor penolakan bawah: ekor bawah candle pemicu wajib < 35% rentang candle
+    lower_wick = float(min(c_last["open"], c_last["close"]) - c_last["low"])
     bear_15m = (
         (c_last["close"] < c_last["ema20"] < c_last["ema50"])
         and (c_last["minus_di"] > c_last["plus_di"])
         and (c_last["close"] < c_prev["low"])
+        and (c_last["close"] < c_last["open"])
+        and ((lower_wick / candle_range) < 0.35)
     )
 
     if bear_1h and bear_15m and (32.0 <= rsi <= 58.0):
@@ -475,7 +481,6 @@ def manage_active_position(pos, contracts_info):
     prec = contracts_info[sym]["pricePrecision"]
     qty = abs(amt)
 
-    # Trailing SL Bertahap (Hanya menggeser SL tanpa mengirim TP ganda)
     if direction == "LONG" and (mark_price - entry_price) > (1.8 * atr):
         new_sl = max(entry_price * 1.002, mark_price - (1.4 * atr))
         for o in sl_orders:
