@@ -195,6 +195,64 @@ def compute_indicators(df):
     df["minus_di"] = minus_di.fillna(0.0)
     return df
 
+def calc_technical_tp(direction, price, atr, sl_dist, df_15m, df_1h):
+    """Hitung Take Profit berbasis struktur Resistance/Support 1h & Measured Move 15m."""
+    hist_15m = df_15m.iloc[-48:-2]
+    hist_1h = df_1h.iloc[-36:-1]
+
+    if direction == "LONG":
+        # 1. Proyeksi tangga gelombang terakhir (Measured Move 15m)
+        wave_low = float(hist_15m["low"].min())
+        wave_high = float(hist_15m["high"].max())
+        recent_low = float(df_15m.iloc[-12:-2]["low"].min())
+        measured_target = recent_low + (wave_high - wave_low)
+
+        # 2. Cari atap resistance terdekat di atas harga (dari 15m & 1h)
+        ceilings = []
+        for lvl in [wave_high, float(hist_1h["high"].max())]:
+            if lvl > price + (1.2 * atr):
+                # Pasang TP sedikit di bawah garis atap (buffer 0.25x ATR) agar tereksekusi sebelum memantul
+                ceilings.append(lvl - (0.25 * atr))
+
+        if ceilings:
+            struct_tp = min(ceilings)
+        elif measured_target > price + (1.4 * atr):
+            struct_tp = measured_target - (0.2 * atr)
+        else:
+            struct_tp = price + (2.4 * atr)
+
+        tp_dist = struct_tp - price
+        # Pastikan minimal RR sehat (1.35x SL) dan tidak terlalu jauh melampaui struktur (maks 3.2x ATR)
+        tp_dist = max(tp_dist, 1.35 * sl_dist)
+        tp_dist = min(tp_dist, max(3.2 * atr, 2.0 * sl_dist))
+        return price + tp_dist, tp_dist
+
+    else:
+        # 1. Proyeksi tangga gelombang turun terakhir (Measured Move 15m)
+        wave_high = float(hist_15m["high"].max())
+        wave_low = float(hist_15m["low"].min())
+        recent_high = float(df_15m.iloc[-12:-2]["high"].max())
+        measured_target = recent_high - (wave_high - wave_low)
+
+        # 2. Cari lantai support terdekat di bawah harga (dari 15m & 1h)
+        floors = []
+        for lvl in [wave_low, float(hist_1h["low"].min())]:
+            if lvl < price - (1.2 * atr):
+                # Pasang TP sedikit di atas garis lantai (buffer 0.25x ATR) agar tersentuh sebelum memantul
+                floors.append(lvl + (0.25 * atr))
+
+        if floors:
+            struct_tp = max(floors)
+        elif measured_target < price - (1.4 * atr):
+            struct_tp = measured_target + (0.2 * atr)
+        else:
+            struct_tp = price - (2.4 * atr)
+
+        tp_dist = price - struct_tp
+        tp_dist = max(tp_dist, 1.35 * sl_dist)
+        tp_dist = min(tp_dist, max(3.2 * atr, 2.0 * sl_dist))
+        return price - tp_dist, tp_dist
+
 def evaluate_coin_trend(symbol):
     df_1h = fetch_klines(symbol, "1h", 80)
     df_15m = fetch_klines(symbol, "15m", 100)
@@ -243,10 +301,9 @@ def evaluate_coin_trend(symbol):
     if bull_1h and bull_15m and (42.0 <= rsi <= 68.0):
         sl_dist = max(price - swing_low, 1.3 * atr)
         sl_dist = min(sl_dist, 2.5 * atr)
-        # Batasi jarak SL maksimal 5% dari harga masuk
         if (sl_dist / price) > MAX_SL_DISTANCE_PCT:
             return None
-        tp_dist = max(2.2 * sl_dist, 2.8 * atr)
+        tp_price, tp_dist = calc_technical_tp("LONG", price, atr, sl_dist, df_15m, df_1h)
         if (tp_dist / price) >= MIN_NET_MOVE_PCT:
             score = adx + (c_last["plus_di"] - c_last["minus_di"]) * 0.5 + (atr_pct * 500)
             return {
@@ -255,7 +312,7 @@ def evaluate_coin_trend(symbol):
                 "order_side": "BUY",
                 "price": price,
                 "sl": price - sl_dist,
-                "tp": price + tp_dist,
+                "tp": tp_price,
                 "atr": atr,
                 "adx": adx,
                 "rsi": rsi,
@@ -273,10 +330,9 @@ def evaluate_coin_trend(symbol):
     if bear_1h and bear_15m and (32.0 <= rsi <= 58.0):
         sl_dist = max(swing_high - price, 1.3 * atr)
         sl_dist = min(sl_dist, 2.5 * atr)
-        # Batasi jarak SL maksimal 5% dari harga masuk
         if (sl_dist / price) > MAX_SL_DISTANCE_PCT:
             return None
-        tp_dist = max(2.2 * sl_dist, 2.8 * atr)
+        tp_price, tp_dist = calc_technical_tp("SHORT", price, atr, sl_dist, df_15m, df_1h)
         if (tp_dist / price) >= MIN_NET_MOVE_PCT:
             score = adx + (c_last["minus_di"] - c_last["plus_di"]) * 0.5 + (atr_pct * 500)
             return {
@@ -285,7 +341,7 @@ def evaluate_coin_trend(symbol):
                 "order_side": "SELL",
                 "price": price,
                 "sl": price + sl_dist,
-                "tp": price - tp_dist,
+                "tp": tp_price,
                 "atr": atr,
                 "adx": adx,
                 "rsi": rsi,
@@ -421,7 +477,6 @@ def manage_active_position(pos, contracts_info):
 
     # Trailing SL Bertahap (Hanya menggeser SL tanpa mengirim TP ganda)
     if direction == "LONG" and (mark_price - entry_price) > (1.8 * atr):
-        # Jaga jarak napas 1.4x ATR di bawah harga terkini agar tidak tersapu ekor candle wajar
         new_sl = max(entry_price * 1.002, mark_price - (1.4 * atr))
         for o in sl_orders:
             old_sl = float(o.get("stopPrice", 0))
@@ -481,7 +536,6 @@ def main():
         write_report(avail, equity, len(positions), daily_change_pct)
         return
 
-    # Rem Harian Otomatis (Berhenti entry baru jika turun >= 12% hari ini)
     if daily_change_pct <= -(DAILY_DRAWDOWN_LIMIT * 100):
         print(f"[REM HARIAN AKTIF] Penurunan harian mencapai {daily_change_pct:.2f}% (batas -{DAILY_DRAWDOWN_LIMIT*100:.0f}%). Istirahat hingga esok hari.")
         write_report(avail, equity, 0, daily_change_pct)
