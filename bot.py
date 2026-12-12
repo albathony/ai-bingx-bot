@@ -1,4 +1,5 @@
 import os
+import json
 import time
 import hmac
 import hashlib
@@ -18,10 +19,12 @@ STATE_FILE = "bot_state.json"
 REPORT_FILE = "laporan_mingguan.txt"
 
 MAX_SLOTS = 1
-RISK_PER_TRADE = 0.35
+RISK_PER_TRADE = 0.25
+MAX_SL_DISTANCE_PCT = 0.05
+DAILY_DRAWDOWN_LIMIT = 0.12
 MIN_24H_VOLUME_USDT = 1_000_000.0
 MAX_SCAN_CANDIDATES = 100
-MIN_NET_MOVE_PCT = 0.0038
+MIN_NET_MOVE_PCT = 0.0045
 MIN_ATR_PCT = 0.0045
 DEFAULT_LEVERAGE = 4
 LEVERAGE_MAP = {"BTC-USDT": 5, "ETH-USDT": 5}
@@ -37,6 +40,25 @@ NON_CRYPTO_SYMBOLS = {
 
 def now_wib():
     return datetime.now(WIB).strftime("%Y-%m-%d %H:%M:%S WIB")
+
+def today_wib():
+    return datetime.now(WIB).strftime("%Y-%m-%d")
+
+def load_state():
+    if os.path.exists(STATE_FILE):
+        try:
+            with open(STATE_FILE, "r", encoding="utf-8") as f:
+                return json.load(f)
+        except Exception:
+            pass
+    return {}
+
+def save_state(state):
+    try:
+        with open(STATE_FILE, "w", encoding="utf-8") as f:
+            json.dump(state, f, indent=2)
+    except Exception:
+        pass
 
 def send_telegram(msg):
     if not TG_TOKEN or not TG_CHAT_ID:
@@ -193,7 +215,7 @@ def evaluate_coin_trend(symbol):
     rsi = float(c_last["rsi"])
     atr_pct = atr / price if price > 0 else 0.0
 
-    # Wajib kripto lincah (ATR >= 0.45% per candle 15m) & tren kuat (ADX >= 25)
+    # Wajib kripto lincah (ATR >= 0.45%) & tren kuat (ADX >= 25)
     if price <= 0 or atr <= 0 or atr_pct < MIN_ATR_PCT or adx < 25.0:
         return None
 
@@ -210,7 +232,7 @@ def evaluate_coin_trend(symbol):
     swing_high = float(recent["high"].max())
     swing_low = float(recent["low"].min())
 
-    # Tren Naik Kuat (1h + 15m selaras) - TP tetap asli (2.2x SL / 2.8x ATR)
+    # Tren Naik Kuat (1h + 15m selaras)
     bull_1h = (h_last["close"] > h_last["ema20"] > h_last["ema50"]) and (h_last["ema50"] > h_prev["ema50"])
     bull_15m = (
         (c_last["close"] > c_last["ema20"] > c_last["ema50"])
@@ -221,6 +243,9 @@ def evaluate_coin_trend(symbol):
     if bull_1h and bull_15m and (42.0 <= rsi <= 68.0):
         sl_dist = max(price - swing_low, 1.3 * atr)
         sl_dist = min(sl_dist, 2.5 * atr)
+        # Batasi jarak SL maksimal 5% dari harga masuk
+        if (sl_dist / price) > MAX_SL_DISTANCE_PCT:
+            return None
         tp_dist = max(2.2 * sl_dist, 2.8 * atr)
         if (tp_dist / price) >= MIN_NET_MOVE_PCT:
             score = adx + (c_last["plus_di"] - c_last["minus_di"]) * 0.5 + (atr_pct * 500)
@@ -237,7 +262,7 @@ def evaluate_coin_trend(symbol):
                 "score": score,
             }
 
-    # Tren Turun Kuat (1h + 15m selaras) - TP tetap asli (2.2x SL / 2.8x ATR)
+    # Tren Turun Kuat (1h + 15m selaras)
     bear_1h = (h_last["close"] < h_last["ema20"] < h_last["ema50"]) and (h_last["ema50"] < h_prev["ema50"])
     bear_15m = (
         (c_last["close"] < c_last["ema20"] < c_last["ema50"])
@@ -248,6 +273,9 @@ def evaluate_coin_trend(symbol):
     if bear_1h and bear_15m and (32.0 <= rsi <= 58.0):
         sl_dist = max(swing_high - price, 1.3 * atr)
         sl_dist = min(sl_dist, 2.5 * atr)
+        # Batasi jarak SL maksimal 5% dari harga masuk
+        if (sl_dist / price) > MAX_SL_DISTANCE_PCT:
+            return None
         tp_dist = max(2.2 * sl_dist, 2.8 * atr)
         if (tp_dist / price) >= MIN_NET_MOVE_PCT:
             score = adx + (c_last["minus_di"] - c_last["plus_di"]) * 0.5 + (atr_pct * 500)
@@ -282,11 +310,10 @@ def set_margin_and_leverage(symbol, leverage):
     bingx_request("POST", "/openApi/swap/v2/trade/leverage", {"symbol": symbol, "side": "LONG", "leverage": leverage}, signed=True)
     bingx_request("POST", "/openApi/swap/v2/trade/leverage", {"symbol": symbol, "side": "SHORT", "leverage": leverage}, signed=True)
 
-def place_protection_orders(symbol, direction, qty, sl_price, tp_price, price_prec):
+def place_only_sl(symbol, direction, qty, sl_price, price_prec):
     close_side = "SELL" if direction == "LONG" else "BUY"
     pos_side = "LONG" if direction == "LONG" else "SHORT"
     sl_str = f"{sl_price:.{price_prec}f}"
-    tp_str = f"{tp_price:.{price_prec}f}"
 
     sl_params = {
         "symbol": symbol,
@@ -301,6 +328,12 @@ def place_protection_orders(symbol, direction, qty, sl_price, tp_price, price_pr
         sl_params["positionSide"] = pos_side
         sl_params["workingType"] = "CONTRACT_PRICE"
         res_sl = bingx_request("POST", "/openApi/swap/v2/trade/order", sl_params, signed=True)
+    return res_sl.get("code") == 0
+
+def place_only_tp(symbol, direction, qty, tp_price, price_prec):
+    close_side = "SELL" if direction == "LONG" else "BUY"
+    pos_side = "LONG" if direction == "LONG" else "SHORT"
+    tp_str = f"{tp_price:.{price_prec}f}"
 
     tp_params = {
         "symbol": symbol,
@@ -315,8 +348,7 @@ def place_protection_orders(symbol, direction, qty, sl_price, tp_price, price_pr
         tp_params["positionSide"] = pos_side
         tp_params["workingType"] = "CONTRACT_PRICE"
         res_tp = bingx_request("POST", "/openApi/swap/v2/trade/order", tp_params, signed=True)
-
-    return res_sl.get("code") == 0, res_tp.get("code") == 0
+    return res_tp.get("code") == 0
 
 def open_position(signal, equity, contracts_info):
     sym = signal["symbol"]
@@ -349,9 +381,8 @@ def open_position(signal, equity, contracts_info):
         print(f"[GAGAL ENTRY] {sym}: {res.get('msg', res)}")
         return False
 
-    ok_sl, ok_tp = place_protection_orders(
-        sym, signal["direction"], qty, signal["sl"], signal["tp"], spec["pricePrecision"]
-    )
+    ok_sl = place_only_sl(sym, signal["direction"], qty, signal["sl"], spec["pricePrecision"])
+    ok_tp = place_only_tp(sym, signal["direction"], qty, signal["tp"], spec["pricePrecision"])
     print(
         f"[SUKSES ENTRY] {sym} ({signal['direction']}) | Qty={qty} | Entry~{signal['price']} | "
         f"SL={signal['sl']:.{spec['pricePrecision']}f} ({ok_sl}) | TP={signal['tp']:.{spec['pricePrecision']}f} ({ok_tp})"
@@ -375,8 +406,8 @@ def manage_active_position(pos, contracts_info):
         direction = "LONG" if amt > 0 else "SHORT"
 
     orders = get_open_orders(sym)
-    has_sl = any("STOP" in o.get("type", "") for o in orders)
-    if not has_sl:
+    sl_orders = [o for o in orders if "STOP" in o.get("type", "") and "PROFIT" not in o.get("type", "")]
+    if not sl_orders:
         print(f"[MANUAL LOCK] {sym} ({direction}) terdeteksi tanpa order SL bot / order manual pemilik. Bot tidak ikut campur.")
         return
 
@@ -388,30 +419,28 @@ def manage_active_position(pos, contracts_info):
     prec = contracts_info[sym]["pricePrecision"]
     qty = abs(amt)
 
-    if direction == "LONG" and (mark_price - entry_price) > (1.5 * atr):
-        new_sl = max(entry_price * 1.001, mark_price - (1.2 * atr))
-        for o in orders:
-            if "STOP" in o.get("type", ""):
-                old_sl = float(o.get("stopPrice", 0))
-                if new_sl > old_sl:
-                    ok_new, _ = place_protection_orders(sym, direction, qty, new_sl, new_sl * 1.05, prec)
-                    if ok_new:
-                        bingx_request("DELETE", "/openApi/swap/v2/trade/order", {"symbol": sym, "orderId": o["orderId"]}, signed=True)
-                        print(f"[TRAILING SL] {sym} SL maju ke {new_sl:.{prec}f}")
-    elif direction == "SHORT" and (entry_price - mark_price) > (1.5 * atr):
-        new_sl = min(entry_price * 0.999, mark_price + (1.2 * atr))
-        for o in orders:
-            if "STOP" in o.get("type", ""):
-                old_sl = float(o.get("stopPrice", 999999999))
-                if new_sl < old_sl:
-                    ok_new, _ = place_protection_orders(sym, direction, qty, new_sl, new_sl * 0.95, prec)
-                    if ok_new:
-                        bingx_request("DELETE", "/openApi/swap/v2/trade/order", {"symbol": sym, "orderId": o["orderId"]}, signed=True)
-                        print(f"[TRAILING SL] {sym} SL maju ke {new_sl:.{prec}f}")
+    # Trailing SL Bertahap (Hanya menggeser SL tanpa mengirim TP ganda)
+    if direction == "LONG" and (mark_price - entry_price) > (1.8 * atr):
+        # Jaga jarak napas 1.4x ATR di bawah harga terkini agar tidak tersapu ekor candle wajar
+        new_sl = max(entry_price * 1.002, mark_price - (1.4 * atr))
+        for o in sl_orders:
+            old_sl = float(o.get("stopPrice", 0))
+            if new_sl > old_sl * 1.001:
+                if place_only_sl(sym, direction, qty, new_sl, prec):
+                    bingx_request("DELETE", "/openApi/swap/v2/trade/order", {"symbol": sym, "orderId": o["orderId"]}, signed=True)
+                    print(f"[TRAILING SL] {sym} SL berhasil maju ke {new_sl:.{prec}f}")
+    elif direction == "SHORT" and (entry_price - mark_price) > (1.8 * atr):
+        new_sl = min(entry_price * 0.998, mark_price + (1.4 * atr))
+        for o in sl_orders:
+            old_sl = float(o.get("stopPrice", 999999999))
+            if new_sl < old_sl * 0.999:
+                if place_only_sl(sym, direction, qty, new_sl, prec):
+                    bingx_request("DELETE", "/openApi/swap/v2/trade/order", {"symbol": sym, "orderId": o["orderId"]}, signed=True)
+                    print(f"[TRAILING SL] {sym} SL berhasil maju ke {new_sl:.{prec}f}")
     else:
         print(f"[KAWAL POSISI] {sym} ({direction}) aktif | Entry={entry_price} | Harga={mark_price}")
 
-def write_report(avail, equity, active_count):
+def write_report(avail, equity, active_count, daily_dd_pct):
     lines = [
         "==========================================",
         "   LAPORAN BOT PEMINDAI TREN TEKNIKAL     ",
@@ -419,7 +448,8 @@ def write_report(avail, equity, active_count):
         f"UPDATE TERAKHIR : {now_wib()}",
         f"Saldo Tersedia  : {avail:.4f} USDT",
         f"Ekuitas Saat Ini: {equity:.4f} USDT",
-        f"Slot Aktif      : {active_count}/{MAX_SLOTS}",
+        f"Perubahan Harian: {daily_dd_pct:+.2f}%",
+        f"Slot Aktif      : {active_count}/{MAX_SLOTS} (Alokasi {int(RISK_PER_TRADE*100)}%)",
         f"Radar Pemindai  : Top {MAX_SCAN_CANDIDATES} Kripto Lincah (Vol >= {MIN_24H_VOLUME_USDT:,.0f} USDT)",
         "==========================================",
     ]
@@ -432,13 +462,29 @@ def main():
     positions = get_open_positions()
     contracts_info = get_contracts_info()
 
-    print(f"Saldo Tersedia: {avail:.4f} USDT | Ekuitas: {equity:.4f} USDT | Slot Terisi: {len(positions)}/{MAX_SLOTS}")
+    state = load_state()
+    today = today_wib()
+    if state.get("date") != today and equity > 0:
+        state["date"] = today
+        state["daily_start_equity"] = equity
+        save_state(state)
+
+    daily_start = float(state.get("daily_start_equity", equity))
+    daily_change_pct = ((equity - daily_start) / daily_start * 100) if daily_start > 0 else 0.0
+
+    print(f"Saldo Tersedia: {avail:.4f} USDT | Ekuitas: {equity:.4f} USDT | Harian: {daily_change_pct:+.2f}% | Slot: {len(positions)}/{MAX_SLOTS}")
 
     if len(positions) >= MAX_SLOTS:
         print("[SLOT TERISI] Pemindaian pasar dilewati. Fokus mengawal 1 posisi aktif hingga selesai.")
         for p in positions:
             manage_active_position(p, contracts_info)
-        write_report(avail, equity, len(positions))
+        write_report(avail, equity, len(positions), daily_change_pct)
+        return
+
+    # Rem Harian Otomatis (Berhenti entry baru jika turun >= 12% hari ini)
+    if daily_change_pct <= -(DAILY_DRAWDOWN_LIMIT * 100):
+        print(f"[REM HARIAN AKTIF] Penurunan harian mencapai {daily_change_pct:.2f}% (batas -{DAILY_DRAWDOWN_LIMIT*100:.0f}%). Istirahat hingga esok hari.")
+        write_report(avail, equity, 0, daily_change_pct)
         return
 
     print(f"[SLOT KOSONG] Memindai {MAX_SCAN_CANDIDATES} kripto lincah (Vol >= {MIN_24H_VOLUME_USDT:,.0f} USDT) untuk mencari 1 tren teknikal terkuat...")
@@ -464,7 +510,7 @@ def main():
     else:
         print("[HOLD] Belum ada kripto lincah yang lolos syarat tren teknikal kuat saat ini.")
 
-    write_report(avail, equity, len(get_open_positions()))
+    write_report(avail, equity, len(get_open_positions()), daily_change_pct)
 
 if __name__ == "__main__":
     main()
