@@ -1,9 +1,9 @@
 ====================================================
    LAPORAN PEMINDAI TREN TEKNIKAL BINGX (1 SLOT)    
 ====================================================
-UPDATE TERAKHIR     : 2026-12-12 19:05:37 WIB
-Modal Awal Basis    : 14.8595 USDT
-Ekuitas Saat Ini    : 14.8595 USDT (+0.00%)
+UPDATE TERAKHIR     : 2026-12-12 19:10:45 WIB
+Modal Awal Basis    : 13.7877 USDT
+Ekuitas Saat Ini    : 13.7877 USDT (+0.00%)
 Saldo Tersedia      : 10.9605 USDT
 Slot Posisi Aktif   : 1 / 1
 ----------------------------------------------------
