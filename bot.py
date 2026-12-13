@@ -21,7 +21,7 @@ REPORT_FILE = "laporan_mingguan.txt"
 MAX_SLOTS = 1
 RISK_PER_TRADE = 0.35
 MAX_SL_DISTANCE_PCT = 0.05
-DAILY_DRAWDOWN_LIMIT = 0.12
+DAILY_DRAWDOWN_LIMIT = 0.15
 MAX_STAGNANT_HOURS = 3.0
 MIN_24H_VOLUME_USDT = 1_000_000.0
 MAX_SCAN_CANDIDATES = 100
@@ -201,7 +201,6 @@ def compute_indicators(df):
     return df
 
 def calc_technical_tp(direction, price, atr, sl_dist, df_15m, df_1h):
-    """Take Profit berbasis struktur Resistance/Support 1h & Measured Move 15m."""
     hist_15m = df_15m.iloc[-48:-2]
     hist_1h = df_1h.iloc[-36:-1]
 
@@ -252,7 +251,7 @@ def calc_technical_tp(direction, price, atr, sl_dist, df_15m, df_1h):
         return price - tp_dist, tp_dist
 
 def evaluate_coin_ready_to_fly(symbol):
-    """Filter Koin Siap Terbang: Breakout Kotak 20 Candle + Ledakan Volume >= 1.8x + ADX Menanjak."""
+    """Filter Koin Siap Terbang Seimbang: Breakout Kotak 10 Candle + Volume >= 1.25x + ADX >= 23."""
     df_1h = fetch_klines(symbol, "1h", 80)
     df_15m = fetch_klines(symbol, "15m", 100)
     if df_1h is None or df_15m is None or len(df_1h) < 60 or len(df_15m) < 60:
@@ -264,61 +263,54 @@ def evaluate_coin_ready_to_fly(symbol):
     h_last = df_1h.iloc[-2]
     h_prev = df_1h.iloc[-5]
     c_last = df_15m.iloc[-2]
-    c_prev2 = df_15m.iloc[-4]
 
     price = float(df_15m.iloc[-1]["close"])
     atr = float(c_last["atr"])
     adx = float(c_last["adx"])
-    adx_prev = float(c_prev2["adx"])
     rsi = float(c_last["rsi"])
     vol = float(c_last["volume"])
     vol_ma = float(c_last["vol_ma20"])
     atr_pct = atr / price if price > 0 else 0.0
 
-    # 1. Wajib kripto lincah & tenaga tren sedang menanjak (ADX >= 25 dan naik)
-    if price <= 0 or atr <= 0 or atr_pct < MIN_ATR_PCT or adx < 25.0 or adx <= adx_prev:
+    if price <= 0 or atr <= 0 or atr_pct < MIN_ATR_PCT or adx < 23.0:
         return None
 
-    # 2. Wajib ledakan volume nyata minimal 1.8x rata-rata 20 candle
-    if vol_ma <= 0 or (vol / vol_ma) < 1.8:
+    if vol_ma <= 0 or (vol / vol_ma) < 1.25:
         return None
 
-    # 3. Anti-candle kelelahan (<= 1.6x ATR) & anti-terlalu jauh dari EMA 20 (<= 1.8x ATR)
     candle_range = float(c_last["high"] - c_last["low"])
-    if candle_range <= 0 or candle_range > 1.6 * atr:
+    if candle_range <= 0 or candle_range > 2.2 * atr:
         return None
-    if abs(price - float(c_last["ema20"])) > 1.8 * atr:
+    if abs(price - float(c_last["ema20"])) > 2.2 * atr:
         return None
 
-    # Kotak konsolidasi 20 candle sebelum breakout
-    box_20 = df_15m.iloc[-22:-2]
-    box_high = float(box_20["high"].max())
-    box_low = float(box_20["low"].min())
+    box_10 = df_15m.iloc[-12:-2]
+    box_high = float(box_10["high"].max())
+    box_low = float(box_10["low"].min())
     recent = df_15m.iloc[-14:-2]
     swing_high = float(recent["high"].max())
     swing_low = float(recent["low"].min())
     vol_ratio = vol / vol_ma
 
-    # Breakout Terbang Naik (Menembus atap kotak 20 candle + 1h selaras)
+    # Breakout Naik (Menembus atap kotak 10 candle + 1h searah)
     bull_1h = (h_last["close"] > h_last["ema20"] > h_last["ema50"]) and (h_last["ema50"] > h_prev["ema50"])
     upper_wick = float(c_last["high"] - max(c_last["open"], c_last["close"]))
     bull_breakout = (
-        (c_last["close"] > h_last["ema20"])
-        and (c_last["close"] > c_last["ema20"] > c_last["ema50"])
+        (c_last["close"] > c_last["ema20"] > c_last["ema50"])
         and (c_last["plus_di"] > c_last["minus_di"])
         and (c_last["close"] > box_high)
         and (c_last["close"] > c_last["open"])
-        and ((upper_wick / candle_range) < 0.35)
+        and ((upper_wick / candle_range) < 0.40)
     )
 
-    if bull_1h and bull_breakout and (45.0 <= rsi <= 70.0):
+    if bull_1h and bull_breakout and (44.0 <= rsi <= 72.0):
         sl_dist = max(price - swing_low, 1.3 * atr)
         sl_dist = min(sl_dist, 2.5 * atr)
         if (sl_dist / price) > MAX_SL_DISTANCE_PCT:
             return None
         tp_price, tp_dist = calc_technical_tp("LONG", price, atr, sl_dist, df_15m, df_1h)
         if (tp_dist / price) >= MIN_NET_MOVE_PCT:
-            score = adx + (vol_ratio * 6.0) + (atr_pct * 500)
+            score = adx + (vol_ratio * 5.0) + (atr_pct * 500)
             return {
                 "symbol": symbol,
                 "direction": "LONG",
@@ -333,7 +325,7 @@ def evaluate_coin_ready_to_fly(symbol):
                 "score": score,
             }
 
-    # Breakout Terjun Turun (Menjebol lantai kotak 20 candle + 1h selaras)
+    # Breakout Turun (Menjebol lantai kotak 10 candle + 1h searah)
     bear_1h = (h_last["close"] < h_last["ema20"] < h_last["ema50"]) and (h_last["ema50"] < h_prev["ema50"])
     lower_wick = float(min(c_last["open"], c_last["close"]) - c_last["low"])
     bear_breakout = (
@@ -341,17 +333,17 @@ def evaluate_coin_ready_to_fly(symbol):
         and (c_last["minus_di"] > c_last["plus_di"])
         and (c_last["close"] < box_low)
         and (c_last["close"] < c_last["open"])
-        and ((lower_wick / candle_range) < 0.35)
+        and ((lower_wick / candle_range) < 0.40)
     )
 
-    if bear_1h and bear_breakout and (30.0 <= rsi <= 55.0):
+    if bear_1h and bear_breakout and (28.0 <= rsi <= 56.0):
         sl_dist = max(swing_high - price, 1.3 * atr)
         sl_dist = min(sl_dist, 2.5 * atr)
         if (sl_dist / price) > MAX_SL_DISTANCE_PCT:
             return None
         tp_price, tp_dist = calc_technical_tp("SHORT", price, atr, sl_dist, df_15m, df_1h)
         if (tp_dist / price) >= MIN_NET_MOVE_PCT:
-            score = adx + (vol_ratio * 6.0) + (atr_pct * 500)
+            score = adx + (vol_ratio * 5.0) + (atr_pct * 500)
             return {
                 "symbol": symbol,
                 "direction": "SHORT",
@@ -520,7 +512,6 @@ def manage_active_position(pos, contracts_info, state):
     elapsed_hours = (time.time() - float(active_meta.get("open_ts", time.time()))) / 3600.0
     move_pct = ((mark_price - entry_price) / entry_price) if direction == "LONG" else ((entry_price - mark_price) / entry_price)
 
-    # Time-Stop Otomatis 3 Jam jika koin ternyata tidur/stagnan (-1% s/d +1%)
     if elapsed_hours >= MAX_STAGNANT_HOURS and (-0.01 <= move_pct <= 0.01):
         if close_position_market(sym, direction, qty):
             state.pop("active_trade", None)
@@ -535,7 +526,6 @@ def manage_active_position(pos, contracts_info, state):
     atr = float(df.iloc[-2]["atr"])
     prec = contracts_info[sym]["pricePrecision"]
 
-    # Trailing SL Bertahap
     if direction == "LONG" and (mark_price - entry_price) > (1.8 * atr):
         new_sl = max(entry_price * 1.002, mark_price - (1.4 * atr))
         for o in sl_orders:
@@ -565,7 +555,7 @@ def write_report(avail, equity, active_count, daily_dd_pct):
         f"Ekuitas Saat Ini: {equity:.4f} USDT",
         f"Perubahan Harian: {daily_dd_pct:+.2f}%",
         f"Slot Aktif      : {active_count}/{MAX_SLOTS} (Alokasi {int(RISK_PER_TRADE*100)}%)",
-        f"Radar Pemindai  : Top {MAX_SCAN_CANDIDATES} Kripto Breakout (Vol >= 1.8x)",
+        f"Radar Pemindai  : Top {MAX_SCAN_CANDIDATES} Kripto Breakout (Vol >= 1.25x)",
         "==========================================",
     ]
     with open(REPORT_FILE, "w", encoding="utf-8") as f:
@@ -626,7 +616,7 @@ def main():
         )
         open_position(best_signal, equity, contracts_info, state)
     else:
-        print("[HOLD] Belum ada kripto yang meledak keluar kotak dengan volume >= 1.8x saat ini.")
+        print("[HOLD] Belum ada kripto yang menembus kotak 10 candle dengan volume >= 1.25x saat ini.")
 
     write_report(avail, equity, len(get_open_positions()), daily_change_pct)
 
