@@ -1,9 +1,9 @@
 ==========================================
    LAPORAN BOT PEMINDAI TREN TEKNIKAL     
 ==========================================
-UPDATE TERAKHIR : 2026-12-13 09:15:49 WIB
+UPDATE TERAKHIR : 2026-12-13 09:20:56 WIB
 Saldo Tersedia  : 22.1681 USDT
-Ekuitas Saat Ini: 29.7039 USDT
+Ekuitas Saat Ini: 29.8443 USDT
 Perubahan Harian: +0.00%
 Slot Aktif      : 1/1 (Alokasi 35%)
 Radar Pemindai  : Top 100 Kripto Lincah (Vol >= 1,000,000 USDT)
