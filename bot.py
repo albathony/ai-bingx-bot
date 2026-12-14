@@ -251,7 +251,7 @@ def calc_technical_tp(direction, price, atr, sl_dist, df_15m, df_1h):
         return price - tp_dist, tp_dist
 
 def evaluate_coin_ready_to_fly(symbol):
-    """Filter Koin Siap Terbang Seimbang: Breakout Kotak 10 Candle + Volume >= 1.25x + ADX >= 23."""
+    """Filter Koin Siap Terbang + Kunci Validasi Harga Live (Anti-Pantulan V-Reversal)."""
     df_1h = fetch_klines(symbol, "1h", 80)
     df_15m = fetch_klines(symbol, "15m", 100)
     if df_1h is None or df_15m is None or len(df_1h) < 60 or len(df_15m) < 60:
@@ -261,10 +261,12 @@ def evaluate_coin_ready_to_fly(symbol):
     df_15m = compute_indicators(df_15m)
 
     h_last = df_1h.iloc[-2]
-    h_prev = df_1h.iloc[-5]
     c_last = df_15m.iloc[-2]
+    live_bar = df_15m.iloc[-1]
 
-    price = float(df_15m.iloc[-1]["close"])
+    price = float(live_bar["close"])
+    live_open = float(live_bar["open"])
+    prev_close = float(c_last["close"])
     atr = float(c_last["atr"])
     adx = float(c_last["adx"])
     rsi = float(c_last["rsi"])
@@ -275,7 +277,9 @@ def evaluate_coin_ready_to_fly(symbol):
     if price <= 0 or atr <= 0 or atr_pct < MIN_ATR_PCT or adx < 23.0:
         return None
 
-    if vol_ma <= 0 or (vol / vol_ma) < 1.25:
+    # Batasi volume di kisaran sehat 1.25x - 3.2x (menghindari klimaks volume ekstrem rawan fakeout)
+    vol_ratio = (vol / vol_ma) if vol_ma > 0 else 0.0
+    if vol_ratio < 1.25 or vol_ratio > 3.2:
         return None
 
     candle_range = float(c_last["high"] - c_last["low"])
@@ -290,17 +294,24 @@ def evaluate_coin_ready_to_fly(symbol):
     recent = df_15m.iloc[-14:-2]
     swing_high = float(recent["high"].max())
     swing_low = float(recent["low"].min())
-    vol_ratio = vol / vol_ma
 
-    # Breakout Naik (Menembus atap kotak 10 candle + 1h searah)
-    bull_1h = (h_last["close"] > h_last["ema20"] > h_last["ema50"]) and (h_last["ema50"] > h_prev["ema50"])
+    # Breakout Naik (Wajib harga live tetap di atas atap kotak & di atas EMA20, tanpa bantingan turun)
+    bull_1h = (h_last["close"] > h_last["ema50"]) and (h_last["ema20"] > h_last["ema50"])
     upper_wick = float(c_last["high"] - max(c_last["open"], c_last["close"]))
+    live_drop_from_prev = prev_close - price
+    bull_live_valid = (
+        (price > box_high)
+        and (price > float(live_bar["ema20"]))
+        and (price >= live_open - (0.35 * atr))
+        and (live_drop_from_prev <= 0.6 * atr)
+    )
     bull_breakout = (
-        (c_last["close"] > c_last["ema20"] > c_last["ema50"])
+        (prev_close > float(c_last["ema20"]) > float(c_last["ema50"]))
         and (c_last["plus_di"] > c_last["minus_di"])
-        and (c_last["close"] > box_high)
-        and (c_last["close"] > c_last["open"])
+        and (prev_close > box_high)
+        and (prev_close > float(c_last["open"]))
         and ((upper_wick / candle_range) < 0.40)
+        and bull_live_valid
     )
 
     if bull_1h and bull_breakout and (44.0 <= rsi <= 72.0):
@@ -325,15 +336,23 @@ def evaluate_coin_ready_to_fly(symbol):
                 "score": score,
             }
 
-    # Breakout Turun (Menjebol lantai kotak 10 candle + 1h searah)
-    bear_1h = (h_last["close"] < h_last["ema20"] < h_last["ema50"]) and (h_last["ema50"] < h_prev["ema50"])
+    # Breakout Turun (Wajib harga live tetap di bawah lantai kotak & di bawah EMA20, anti-V-reversal seperti BTW)
+    bear_1h = (h_last["close"] < h_last["ema50"]) and (h_last["ema20"] < h_last["ema50"])
     lower_wick = float(min(c_last["open"], c_last["close"]) - c_last["low"])
+    live_bounce_from_prev = price - prev_close
+    bear_live_valid = (
+        (price < box_low)
+        and (price < float(live_bar["ema20"]))
+        and (price <= live_open + (0.35 * atr))
+        and (live_bounce_from_prev <= 0.6 * atr)
+    )
     bear_breakout = (
-        (c_last["close"] < c_last["ema20"] < c_last["ema50"])
+        (prev_close < float(c_last["ema20"]) < float(c_last["ema50"]))
         and (c_last["minus_di"] > c_last["plus_di"])
-        and (c_last["close"] < box_low)
-        and (c_last["close"] < c_last["open"])
+        and (prev_close < box_low)
+        and (prev_close < float(c_last["open"]))
         and ((lower_wick / candle_range) < 0.40)
+        and bear_live_valid
     )
 
     if bear_1h and bear_breakout and (28.0 <= rsi <= 56.0):
@@ -545,7 +564,7 @@ def manage_active_position(pos, contracts_info, state):
     else:
         print(f"[KAWAL POSISI] {sym} ({direction}) aktif ({elapsed_hours:.1f}j) | Entry={entry_price} | Harga={mark_price}")
 
-def write_report(avail, equity, active_count, daily_dd_pct):
+  def write_report(avail, equity, active_count, daily_dd_pct):
     lines = [
         "==========================================",
         "   LAPORAN BOT PEMINDAI KOIN SIAP TERBANG ",
@@ -555,7 +574,7 @@ def write_report(avail, equity, active_count, daily_dd_pct):
         f"Ekuitas Saat Ini: {equity:.4f} USDT",
         f"Perubahan Harian: {daily_dd_pct:+.2f}%",
         f"Slot Aktif      : {active_count}/{MAX_SLOTS} (Alokasi {int(RISK_PER_TRADE*100)}%)",
-        f"Radar Pemindai  : Top {MAX_SCAN_CANDIDATES} Kripto Breakout (Vol >= 1.25x)",
+        f"Radar Pemindai  : Top {MAX_SCAN_CANDIDATES} Kripto Breakout (Vol 1.25x-3.2x)",
         "==========================================",
     ]
     with open(REPORT_FILE, "w", encoding="utf-8") as f:
@@ -616,7 +635,7 @@ def main():
         )
         open_position(best_signal, equity, contracts_info, state)
     else:
-        print("[HOLD] Belum ada kripto yang menembus kotak 10 candle dengan volume >= 1.25x saat ini.")
+        print("[HOLD] Belum ada kripto yang lolos validasi breakout live saat ini.")
 
     write_report(avail, equity, len(get_open_positions()), daily_change_pct)
 
