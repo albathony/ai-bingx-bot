@@ -1,9 +1,9 @@
 ==========================================
    LAPORAN BOT PEMINDAI KOIN SIAP TERBANG 
 ==========================================
-UPDATE TERAKHIR : 2026-12-14 09:15:50 WIB
+UPDATE TERAKHIR : 2026-12-14 09:20:53 WIB
 Saldo Tersedia  : 21.6975 USDT
-Ekuitas Saat Ini: 34.9871 USDT
+Ekuitas Saat Ini: 35.0316 USDT
 Perubahan Harian: +0.00%
 Slot Aktif      : 1/1 (Alokasi 35%)
 Radar Pemindai  : Top 300 Kripto Breakout (Vol >= 1.25x)
