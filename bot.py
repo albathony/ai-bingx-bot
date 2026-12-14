@@ -251,7 +251,6 @@ def calc_technical_tp(direction, price, atr, sl_dist, df_15m, df_1h):
         return price - tp_dist, tp_dist
 
 def evaluate_coin_ready_to_fly(symbol):
-    """Filter Koin Siap Terbang + Kunci Validasi Harga Live (Anti-Pantulan V-Reversal)."""
     df_1h = fetch_klines(symbol, "1h", 80)
     df_15m = fetch_klines(symbol, "15m", 100)
     if df_1h is None or df_15m is None or len(df_1h) < 60 or len(df_15m) < 60:
@@ -277,7 +276,6 @@ def evaluate_coin_ready_to_fly(symbol):
     if price <= 0 or atr <= 0 or atr_pct < MIN_ATR_PCT or adx < 23.0:
         return None
 
-    # Batasi volume di kisaran sehat 1.25x - 3.2x (menghindari klimaks volume ekstrem rawan fakeout)
     vol_ratio = (vol / vol_ma) if vol_ma > 0 else 0.0
     if vol_ratio < 1.25 or vol_ratio > 3.2:
         return None
@@ -295,7 +293,6 @@ def evaluate_coin_ready_to_fly(symbol):
     swing_high = float(recent["high"].max())
     swing_low = float(recent["low"].min())
 
-    # Breakout Naik (Wajib harga live tetap di atas atap kotak & di atas EMA20, tanpa bantingan turun)
     bull_1h = (h_last["close"] > h_last["ema50"]) and (h_last["ema20"] > h_last["ema50"])
     upper_wick = float(c_last["high"] - max(c_last["open"], c_last["close"]))
     live_drop_from_prev = prev_close - price
@@ -336,7 +333,6 @@ def evaluate_coin_ready_to_fly(symbol):
                 "score": score,
             }
 
-    # Breakout Turun (Wajib harga live tetap di bawah lantai kotak & di bawah EMA20, anti-V-reversal seperti BTW)
     bear_1h = (h_last["close"] < h_last["ema50"]) and (h_last["ema20"] < h_last["ema50"])
     lower_wick = float(min(c_last["open"], c_last["close"]) - c_last["low"])
     live_bounce_from_prev = price - prev_close
@@ -564,7 +560,7 @@ def manage_active_position(pos, contracts_info, state):
     else:
         print(f"[KAWAL POSISI] {sym} ({direction}) aktif ({elapsed_hours:.1f}j) | Entry={entry_price} | Harga={mark_price}")
 
-  def write_report(avail, equity, active_count, daily_dd_pct):
+def write_report(avail, equity, active_count, daily_dd_pct):
     lines = [
         "==========================================",
         "   LAPORAN BOT PEMINDAI KOIN SIAP TERBANG ",
