@@ -129,7 +129,6 @@ def is_pure_crypto_contract(contract):
     api_asset = str(contract.get("asset", base_asset)).upper()
     if base_asset in NON_CRYPTO_PREFIXES or api_asset in NON_CRYPTO_PREFIXES:
         return False
-    # Tolak kontrak saham/indeks yang memiliki pembatasan jam perdagangan non-24/7
     if str(contract.get("apiStateOpen", "true")).lower() != "true":
         return False
     return True
@@ -263,7 +262,6 @@ def calc_technical_tp(direction, price, atr, sl_dist, df_15m, df_1h):
         return price - tp_dist, tp_dist
 
 def evaluate_coin_ready_to_fly(symbol):
-    """Filter Koin Siap Terbang + Anti-V-Reversal + Anti-Masuk di Dasar/Pucuk Lelah 48 Candle."""
     df_1h = fetch_klines(symbol, "1h", 80)
     df_15m = fetch_klines(symbol, "15m", 100)
     if df_1h is None or df_15m is None or len(df_1h) < 60 or len(df_15m) < 60:
@@ -299,7 +297,6 @@ def evaluate_coin_ready_to_fly(symbol):
     if abs(price - float(c_last["ema20"])) > 2.2 * atr:
         return None
 
-    # Cek posisi harga di dalam gelombang 12 jam (48 candle 15m) agar tidak entry di dasar/pucuk lelah
     wave_48 = df_15m.iloc[-50:-2]
     high_48 = float(wave_48["high"].max())
     low_48 = float(wave_48["low"].min())
@@ -315,7 +312,6 @@ def evaluate_coin_ready_to_fly(symbol):
     swing_high = float(recent["high"].max())
     swing_low = float(recent["low"].min())
 
-    # Breakout Naik (Tolak jika sudah berada di 20% pucuk teratas gelombang 48 candle)
     bull_1h = (h_last["close"] > h_last["ema50"]) and (h_last["ema20"] > h_last["ema50"])
     upper_wick = float(c_last["high"] - max(c_last["open"], c_last["close"]))
     live_drop_from_prev = prev_close - price
@@ -357,7 +353,6 @@ def evaluate_coin_ready_to_fly(symbol):
                 "score": score,
             }
 
-    # Breakout Turun (Tolak jika sudah berada di 20% dasar jurang gelombang 48 candle seperti BLESSUSDT)
     bear_1h = (h_last["close"] < h_last["ema50"]) and (h_last["ema20"] < h_last["ema50"])
     lower_wick = float(min(c_last["open"], c_last["close"]) - c_last["low"])
     live_bounce_from_prev = price - prev_close
@@ -567,24 +562,49 @@ def manage_active_position(pos, contracts_info, state):
     atr = float(df.iloc[-2]["atr"])
     prec = contracts_info[sym]["pricePrecision"]
 
-    if direction == "LONG" and (mark_price - entry_price) > (1.8 * atr):
-        new_sl = max(entry_price * 1.002, mark_price - (1.4 * atr))
-        for o in sl_orders:
-            old_sl = float(o.get("stopPrice", 0))
-            if new_sl > old_sl * 1.001:
-                if place_only_sl(sym, direction, qty, new_sl, prec):
-                    bingx_request("DELETE", "/openApi/swap/v2/trade/order", {"symbol": sym, "orderId": o["orderId"]}, signed=True)
-                    print(f"[TRAILING SL] {sym} SL berhasil maju ke {new_sl:.{prec}f}")
-    elif direction == "SHORT" and (entry_price - mark_price) > (1.8 * atr):
-        new_sl = min(entry_price * 0.998, mark_price + (1.4 * atr))
-        for o in sl_orders:
-            old_sl = float(o.get("stopPrice", 999999999))
-            if new_sl < old_sl * 0.999:
-                if place_only_sl(sym, direction, qty, new_sl, prec):
-                    bingx_request("DELETE", "/openApi/swap/v2/trade/order", {"symbol": sym, "orderId": o["orderId"]}, signed=True)
-                    print(f"[TRAILING SL] {sym} SL berhasil maju ke {new_sl:.{prec}f}")
+    # Trailing SL 2 Tahap:
+    # Tahap 1 (Profit > 1.2x ATR): Kunci Break-Even + fee (+0.15%)
+    # Tahap 2 (Profit > 1.8x ATR): Kawal dinamis 1.4x ATR di belakang harga
+    if direction == "LONG":
+        gain = mark_price - entry_price
+        target_sl = None
+        stage_label = ""
+        if gain > (1.8 * atr):
+            target_sl = max(entry_price * 1.002, mark_price - (1.4 * atr))
+            stage_label = "TAHAP 2 (TREND)"
+        elif gain > (1.2 * atr):
+            target_sl = entry_price * 1.0015
+            stage_label = "TAHAP 1 (BREAK-EVEN)"
+
+        if target_sl is not None:
+            for o in sl_orders:
+                old_sl = float(o.get("stopPrice", 0))
+                if target_sl > old_sl * 1.0005:
+                    if place_only_sl(sym, direction, qty, target_sl, prec):
+                        bingx_request("DELETE", "/openApi/swap/v2/trade/order", {"symbol": sym, "orderId": o["orderId"]}, signed=True)
+                        print(f"[TRAILING SL {stage_label}] {sym} SL maju ke {target_sl:.{prec}f}")
+                    return
     else:
-        print(f"[KAWAL POSISI] {sym} ({direction}) aktif ({elapsed_hours:.1f}j) | Entry={entry_price} | Harga={mark_price}")
+        gain = entry_price - mark_price
+        target_sl = None
+        stage_label = ""
+        if gain > (1.8 * atr):
+            target_sl = min(entry_price * 0.998, mark_price + (1.4 * atr))
+            stage_label = "TAHAP 2 (TREND)"
+        elif gain > (1.2 * atr):
+            target_sl = entry_price * 0.9985
+            stage_label = "TAHAP 1 (BREAK-EVEN)"
+
+        if target_sl is not None:
+            for o in sl_orders:
+                old_sl = float(o.get("stopPrice", 999999999))
+                if target_sl < old_sl * 0.9995:
+                    if place_only_sl(sym, direction, qty, target_sl, prec):
+                        bingx_request("DELETE", "/openApi/swap/v2/trade/order", {"symbol": sym, "orderId": o["orderId"]}, signed=True)
+                        print(f"[TRAILING SL {stage_label}] {sym} SL maju ke {target_sl:.{prec}f}")
+                    return
+
+    print(f"[KAWAL POSISI] {sym} ({direction}) aktif ({elapsed_hours:.1f}j) | Entry={entry_price} | Harga={mark_price}")
 
 def write_report(avail, equity, active_count, daily_dd_pct):
     lines = [
@@ -596,7 +616,7 @@ def write_report(avail, equity, active_count, daily_dd_pct):
         f"Ekuitas Saat Ini: {equity:.4f} USDT",
         f"Perubahan Harian: {daily_dd_pct:+.2f}%",
         f"Slot Aktif      : {active_count}/{MAX_SLOTS} (Alokasi {int(RISK_PER_TRADE*100)}%)",
-        f"Radar Pemindai  : Top {MAX_SCAN_CANDIDATES} Kripto Murni (Anti-Dasar/Pucuk)",
+        f"Radar Pemindai  : Top {MAX_SCAN_CANDIDATES} Kripto Murni (Trailing 2 Tahap)",
         "==========================================",
     ]
     with open(REPORT_FILE, "w", encoding="utf-8") as f:
