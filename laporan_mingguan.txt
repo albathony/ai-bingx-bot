@@ -1,9 +1,9 @@
 ==========================================
    LAPORAN BOT DUAL-MODE TOP 30 KRIPTO    
 ==========================================
-UPDATE TERAKHIR : 2026-12-15 15:55:46 WIB
+UPDATE TERAKHIR : 2026-12-15 16:01:11 WIB
 Saldo Tersedia  : 21.9189 USDT
-Ekuitas Saat Ini: 36.0973 USDT
+Ekuitas Saat Ini: 35.9038 USDT
 Perubahan Harian: +0.00%
 Slot Aktif      : 1/1 (Alokasi 40%)
 Radar Pemindai  : Top 30 Kripto (Pangkal Gelombang + Absorption)
