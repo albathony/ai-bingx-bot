@@ -1,9 +1,9 @@
 ==========================================
    LAPORAN BOT MOMENTUM TOP 30 KRIPTO     
 ==========================================
-UPDATE TERAKHIR : 2026-12-15 09:05:46 WIB
-Saldo Tersedia  : 29.4434 USDT
-Ekuitas Saat Ini: 36.9619 USDT
+UPDATE TERAKHIR : 2026-12-15 09:11:10 WIB
+Saldo Tersedia  : 36.6109 USDT
+Ekuitas Saat Ini: 36.6109 USDT
 Perubahan Harian: +0.00%
 Slot Aktif      : 1/1 (Alokasi 40%)
 Radar Pemindai  : Top 30 Kripto Teramai (Vol >= 15,000,000 USDT)
