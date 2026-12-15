@@ -262,8 +262,8 @@ def calc_technical_tp(direction, price, atr, sl_dist, df_15m, df_1h):
         tp_dist = min(tp_dist, max(3.2 * atr, 2.1 * sl_dist))
         return price - tp_dist, tp_dist
 
-def evaluate_coin_squeeze_breakout(symbol):
-    """Deteksi Pangkal Gelombang: Penyempitan Harga + Dekat EMA20 (<= 1.05x ATR) + RSI Segar (42-58) + Tembus 12 Candle."""
+def evaluate_coin_dual_mode(symbol):
+    """Kombinasi 2 Mode: Mode 1 Pangkal Gelombang (Vol 1.2x-2.8x) & Mode 2 Pembalikan Absorption (Vol >= 3.0x + Badan Kecil)."""
     df_1h = fetch_klines(symbol, "1h", 75)
     df_15m = fetch_klines(symbol, "15m", 80)
     if df_1h is None or df_15m is None or len(df_1h) < 55 or len(df_15m) < 55:
@@ -277,7 +277,10 @@ def evaluate_coin_squeeze_breakout(symbol):
     live_bar = df_15m.iloc[-1]
 
     price = float(live_bar["close"])
+    prev_open = float(c_last["open"])
     prev_close = float(c_last["close"])
+    prev_high = float(c_last["high"])
+    prev_low = float(c_last["low"])
     ema20_15m = float(c_last["ema20"])
     atr = float(c_last["atr"])
     adx = float(c_last["adx"])
@@ -286,43 +289,102 @@ def evaluate_coin_squeeze_breakout(symbol):
     vol_ma = float(c_last["vol_ma20"])
     atr_pct = atr / price if price > 0 else 0.0
 
-    # 1. Anti-Sideways & Kelincahan Minimal
-    if price <= 0 or atr <= 0 or atr_pct < MIN_ATR_PCT or adx < 22.0:
+    if price <= 0 or atr <= 0 or atr_pct < MIN_ATR_PCT or vol_ma <= 0:
         return None
 
-    # 2. Zona Segar RSI (42 - 58): menangkap pangkal gerakan, menolak ujung gelombang jenuh
-    if not (42.0 <= rsi <= 58.0):
-        return None
-
-    # 3. Pangkal Gerakan Dekat EMA 20 (jarak <= 1.05x ATR)
-    if abs(prev_close - ema20_15m) > 1.05 * atr:
-        return None
-
-    # 4. Dorongan Volume Pangkal (1.2x - 2.8x rata-rata)
-    vol_ratio = (vol / vol_ma) if vol_ma > 0 else 0.0
-    if vol_ratio < 1.20 or vol_ratio > 2.80:
-        return None
-
-    # 5. Penyempitan Harga 6 Candle Sebelumnya (Volatility Squeeze)
-    squeeze_6 = df_15m.iloc[-8:-2]
-    squeeze_span = float(squeeze_6["high"].max() - squeeze_6["low"].min())
-    if squeeze_span > 2.6 * atr:
-        return None
-
-    # 6. Clear Runway 12 Candle (3 jam terakhir)
+    vol_ratio = vol / vol_ma
+    body_size = abs(prev_close - prev_open)
     runway_12 = df_15m.iloc[-14:-2]
     high_12 = float(runway_12["high"].max())
     low_12 = float(runway_12["low"].min())
     ema_gap_1h = abs(float(h_last["ema20"]) - float(h_last["ema50"])) / price
 
-    # Siap Terbang (LONG)
+    # =========================================================================
+    # MODE 2: PEMBALIKAN ABSORPTION (Volume Raksasa >= 3.0x + Badan Tertahan <= 0.55x ATR)
+    # =========================================================================
+    if vol_ratio >= 3.0 and body_size <= (0.55 * atr):
+        # Supply Absorption -> SHORT (persis lingkaran merah JUPUSDT: volume hijau/beli meledak tapi harga tertahan)
+        supply_absorbed = (
+            (prev_close >= prev_open)
+            and (prev_close <= high_12)
+            and (price < prev_close)
+            and (price < float(live_bar["ema20"]) or prev_close < ema20_15m)
+            and (h_last["close"] < h_last["ema50"])
+        )
+        if supply_absorbed:
+            sl_dist = max((prev_high - price) + (0.4 * atr), 1.45 * atr)
+            sl_dist = min(sl_dist, 2.4 * atr)
+            if (sl_dist / price) <= MAX_SL_DISTANCE_PCT:
+                tp_price, tp_dist = calc_technical_tp("SHORT", price, atr, sl_dist, df_15m, df_1h)
+                if (tp_dist / price) >= MIN_NET_MOVE_PCT:
+                    score = (vol_ratio * 7.0) + adx + (atr_pct * 400)
+                    return {
+                        "symbol": symbol,
+                        "mode": "ABSORPTION-SHORT",
+                        "direction": "SHORT",
+                        "order_side": "SELL",
+                        "price": price,
+                        "sl": price + sl_dist,
+                        "tp": tp_price,
+                        "atr": atr,
+                        "adx": adx,
+                        "rsi": rsi,
+                        "vol_ratio": vol_ratio,
+                        "score": score,
+                    }
+
+        # Demand Absorption -> LONG (volume merah/jual meledak di dasar tapi badan tertahan + mulai memantul naik)
+        demand_absorbed = (
+            (prev_close <= prev_open)
+            and (prev_close >= low_12)
+            and (price > prev_close)
+            and (price > float(live_bar["ema20"]) or prev_close > ema20_15m)
+            and (h_last["close"] > h_last["ema50"])
+        )
+        if demand_absorbed:
+            sl_dist = max((price - prev_low) + (0.4 * atr), 1.45 * atr)
+            sl_dist = min(sl_dist, 2.4 * atr)
+            if (sl_dist / price) <= MAX_SL_DISTANCE_PCT:
+                tp_price, tp_dist = calc_technical_tp("LONG", price, atr, sl_dist, df_15m, df_1h)
+                if (tp_dist / price) >= MIN_NET_MOVE_PCT:
+                    score = (vol_ratio * 7.0) + adx + (atr_pct * 400)
+                    return {
+                        "symbol": symbol,
+                        "mode": "ABSORPTION-LONG",
+                        "direction": "LONG",
+                        "order_side": "BUY",
+                        "price": price,
+                        "sl": price - sl_dist,
+                        "tp": tp_price,
+                        "atr": atr,
+                        "adx": adx,
+                        "rsi": rsi,
+                        "vol_ratio": vol_ratio,
+                        "score": score,
+                    }
+
+    # =========================================================================
+    # MODE 1: PANGKAL GELOMBANG (Squeeze 6 Candle + Dekat EMA20 + RSI 42-58 + Vol 1.2x-2.8x)
+    # =========================================================================
+    if adx < 22.0 or not (42.0 <= rsi <= 58.0):
+        return None
+    if abs(prev_close - ema20_15m) > 1.05 * atr:
+        return None
+    if vol_ratio < 1.20 or vol_ratio > 2.80:
+        return None
+
+    squeeze_6 = df_15m.iloc[-8:-2]
+    squeeze_span = float(squeeze_6["high"].max() - squeeze_6["low"].min())
+    if squeeze_span > 2.6 * atr:
+        return None
+
     bull_1h = (h_last["close"] > h_last["ema20"] > h_last["ema50"]) and (ema_gap_1h >= 0.0015)
     bull_entry = (
         (prev_close > high_12)
         and (price >= prev_close)
         and (price > float(live_bar["ema20"]))
         and (c_last["plus_di"] > c_last["minus_di"])
-        and (prev_close > float(c_last["open"]))
+        and (prev_close > prev_open)
     )
 
     if bull_1h and bull_entry:
@@ -335,6 +397,7 @@ def evaluate_coin_squeeze_breakout(symbol):
             score = (vol_ratio * 6.0) + adx + (atr_pct * 400)
             return {
                 "symbol": symbol,
+                "mode": "PANGKAL-LONG",
                 "direction": "LONG",
                 "order_side": "BUY",
                 "price": price,
@@ -347,14 +410,13 @@ def evaluate_coin_squeeze_breakout(symbol):
                 "score": score,
             }
 
-    # Siap Terjun (SHORT)
     bear_1h = (h_last["close"] < h_last["ema20"] < h_last["ema50"]) and (ema_gap_1h >= 0.0015)
     bear_entry = (
         (prev_close < low_12)
         and (price <= prev_close)
         and (price < float(live_bar["ema20"]))
         and (c_last["minus_di"] > c_last["plus_di"])
-        and (prev_close < float(c_last["open"]))
+        and (prev_close < prev_open)
     )
 
     if bear_1h and bear_entry:
@@ -367,6 +429,7 @@ def evaluate_coin_squeeze_breakout(symbol):
             score = (vol_ratio * 6.0) + adx + (atr_pct * 400)
             return {
                 "symbol": symbol,
+                "mode": "PANGKAL-SHORT",
                 "direction": "SHORT",
                 "order_side": "SELL",
                 "price": price,
@@ -497,11 +560,11 @@ def open_position(signal, equity, contracts_info, state):
     save_state(state)
 
     print(
-        f"[SUKSES ENTRY] {sym} ({signal['direction']}) | RSI={signal['rsi']:.1f} | Vol={signal['vol_ratio']:.2f}x | "
+        f"[SUKSES ENTRY {signal['mode']}] {sym} ({signal['direction']}) | RSI={signal['rsi']:.1f} | Vol={signal['vol_ratio']:.2f}x | "
         f"Qty={qty} | Entry~{signal['price']} | SL={signal['sl']:.{spec['pricePrecision']}f} ({ok_sl}) | TP={signal['tp']:.{spec['pricePrecision']}f} ({ok_tp})"
     )
     send_telegram(
-        f"PANGKAL GELOMBANG {sym} ({signal['direction']})\nRSI: {signal['rsi']:.1f} | Vol: {signal['vol_ratio']:.2f}x\n"
+        f"{signal['mode']} {sym} ({signal['direction']})\nRSI: {signal['rsi']:.1f} | Vol: {signal['vol_ratio']:.2f}x\n"
         f"Entry: {signal['price']} | SL: {signal['sl']:.{spec['pricePrecision']}f} | TP: {signal['tp']:.{spec['pricePrecision']}f}"
     )
     return True
@@ -593,21 +656,21 @@ def manage_active_position(pos, contracts_info, state):
 def write_report(avail, equity, active_count, daily_dd_pct):
     lines = [
         "==========================================",
-        "   LAPORAN BOT PANGKAL GELOMBANG TOP 30   ",
+        "   LAPORAN BOT DUAL-MODE TOP 30 KRIPTO    ",
         "==========================================",
         f"UPDATE TERAKHIR : {now_wib()}",
         f"Saldo Tersedia  : {avail:.4f} USDT",
         f"Ekuitas Saat Ini: {equity:.4f} USDT",
         f"Perubahan Harian: {daily_dd_pct:+.2f}%",
         f"Slot Aktif      : {active_count}/{MAX_SLOTS} (Alokasi {int(RISK_PER_TRADE*100)}%)",
-        f"Radar Pemindai  : Top {MAX_SCAN_CANDIDATES} Kripto (Squeeze RSI 42-58 + Lock Profit)",
+        f"Radar Pemindai  : Top {MAX_SCAN_CANDIDATES} Kripto (Pangkal Gelombang + Absorption)",
         "==========================================",
     ]
     with open(REPORT_FILE, "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
 
 def main():
-    print(f"=== BOT PANGKAL GELOMBANG TOP 30 KRIPTO ({now_wib()}) ===")
+    print(f"=== BOT DUAL-MODE TOP 30 KRIPTO ({now_wib()}) ===")
     avail, equity = get_account_balance()
     positions = get_open_positions()
     contracts_info = get_contracts_info()
@@ -651,13 +714,13 @@ def main():
         write_report(avail, equity, 0, daily_change_pct)
         return
 
-    print(f"[SLOT KOSONG] Memindai Top {MAX_SCAN_CANDIDATES} kripto teramai mencari pangkal gelombang (RSI 42-58 + Squeeze)...")
+    print(f"[SLOT KOSONG] Memindai Top {MAX_SCAN_CANDIDATES} kripto teramai (Mode Pangkal Gelombang & Absorption)...")
     symbols = get_top_liquid_symbols(contracts_info)
     btc_danger = is_btc_critical_drop()
 
     best_signal = None
     for sym in symbols:
-        sig = evaluate_coin_squeeze_breakout(sym)
+        sig = evaluate_coin_dual_mode(sym)
         if sig:
             if sym != "BTC-USDT" and sig["direction"] == "LONG" and btc_danger:
                 continue
@@ -667,12 +730,12 @@ def main():
 
     if best_signal:
         print(
-            f"[PANGKAL GELOMBANG #1] {best_signal['symbol']} ({best_signal['direction']}) | "
+            f"[JUARA #1 {best_signal['mode']}] {best_signal['symbol']} ({best_signal['direction']}) | "
             f"RSI={best_signal['rsi']:.1f} | Vol={best_signal['vol_ratio']:.2f}x | ADX={best_signal['adx']:.1f}"
         )
         open_position(best_signal, equity, contracts_info, state)
     else:
-        print("[HOLD] Belum ada kripto di Top 30 yang memulai pangkal gelombang segar saat ini.")
+        print("[HOLD] Belum ada kripto di Top 30 yang memicu sinyal Pangkal Gelombang maupun Absorption saat ini.")
 
     write_report(avail, equity, len(get_open_positions()), daily_change_pct)
 
