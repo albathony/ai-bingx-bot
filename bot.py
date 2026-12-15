@@ -31,12 +31,11 @@ DEFAULT_LEVERAGE = 4
 LEVERAGE_MAP = {"BTC-USDT": 5, "ETH-USDT": 5}
 WIB = timezone(timedelta(hours=7))
 
-NON_CRYPTO_SYMBOLS = {
-    "MU-USDT", "NVDA-USDT", "TSLA-USDT", "AAPL-USDT", "AMZN-USDT",
-    "MSFT-USDT", "GOOGL-USDT", "GOOG-USDT", "META-USDT", "AMD-USDT",
-    "COIN-USDT", "MSTR-USDT", "NFLX-USDT", "INTC-USDT", "PLTR-USDT",
-    "SPY-USDT", "QQQ-USDT", "DIA-USDT", "IWM-USDT", "XAU-USDT",
-    "XAG-USDT", "PAXG-USDT", "EUR-USDT", "GBP-USDT", "JPY-USDT",
+NON_CRYPTO_PREFIXES = {
+    "MU", "NVDA", "TSLA", "AAPL", "AMZN", "MSFT", "GOOGL", "GOOG", "META",
+    "AMD", "COIN", "MSTR", "NFLX", "INTC", "PLTR", "SPY", "QQQ", "DIA",
+    "IWM", "XAU", "XAG", "PAXG", "EUR", "GBP", "JPY", "NAS100", "SP500",
+    "US30", "US100", "US500", "WTI", "BRENT", "NATGAS", "BABA", "NIO",
 }
 
 def now_wib():
@@ -122,6 +121,19 @@ def get_open_orders(symbol):
 def cancel_all_orders(symbol):
     bingx_request("DELETE", "/openApi/swap/v2/trade/allOpenOrders", {"symbol": symbol}, signed=True)
 
+def is_pure_crypto_contract(contract):
+    sym = str(contract.get("symbol", "")).upper()
+    if not sym.endswith("-USDT"):
+        return False
+    base_asset = sym.split("-")[0]
+    api_asset = str(contract.get("asset", base_asset)).upper()
+    if base_asset in NON_CRYPTO_PREFIXES or api_asset in NON_CRYPTO_PREFIXES:
+        return False
+    # Tolak kontrak saham/indeks yang memiliki pembatasan jam perdagangan non-24/7
+    if str(contract.get("apiStateOpen", "true")).lower() != "true":
+        return False
+    return True
+
 def get_contracts_info():
     res = bingx_request("GET", "/openApi/swap/v2/quote/contracts")
     info = {}
@@ -129,7 +141,7 @@ def get_contracts_info():
         for c in res.get("data", []):
             sym = c.get("symbol", "")
             status = int(c.get("status", 1))
-            if sym and sym.endswith("-USDT") and sym not in NON_CRYPTO_SYMBOLS and status == 1:
+            if sym and status == 1 and is_pure_crypto_contract(c):
                 info[sym] = {
                     "qtyPrecision": int(c.get("quantityPrecision", 0)),
                     "pricePrecision": int(c.get("pricePrecision", 4)),
@@ -251,6 +263,7 @@ def calc_technical_tp(direction, price, atr, sl_dist, df_15m, df_1h):
         return price - tp_dist, tp_dist
 
 def evaluate_coin_ready_to_fly(symbol):
+    """Filter Koin Siap Terbang + Anti-V-Reversal + Anti-Masuk di Dasar/Pucuk Lelah 48 Candle."""
     df_1h = fetch_klines(symbol, "1h", 80)
     df_15m = fetch_klines(symbol, "15m", 100)
     if df_1h is None or df_15m is None or len(df_1h) < 60 or len(df_15m) < 60:
@@ -286,6 +299,15 @@ def evaluate_coin_ready_to_fly(symbol):
     if abs(price - float(c_last["ema20"])) > 2.2 * atr:
         return None
 
+    # Cek posisi harga di dalam gelombang 12 jam (48 candle 15m) agar tidak entry di dasar/pucuk lelah
+    wave_48 = df_15m.iloc[-50:-2]
+    high_48 = float(wave_48["high"].max())
+    low_48 = float(wave_48["low"].min())
+    span_48 = high_48 - low_48
+    if span_48 <= 0:
+        return None
+    pos_in_wave = (price - low_48) / span_48
+
     box_10 = df_15m.iloc[-12:-2]
     box_high = float(box_10["high"].max())
     box_low = float(box_10["low"].min())
@@ -293,6 +315,7 @@ def evaluate_coin_ready_to_fly(symbol):
     swing_high = float(recent["high"].max())
     swing_low = float(recent["low"].min())
 
+    # Breakout Naik (Tolak jika sudah berada di 20% pucuk teratas gelombang 48 candle)
     bull_1h = (h_last["close"] > h_last["ema50"]) and (h_last["ema20"] > h_last["ema50"])
     upper_wick = float(c_last["high"] - max(c_last["open"], c_last["close"]))
     live_drop_from_prev = prev_close - price
@@ -301,6 +324,7 @@ def evaluate_coin_ready_to_fly(symbol):
         and (price > float(live_bar["ema20"]))
         and (price >= live_open - (0.35 * atr))
         and (live_drop_from_prev <= 0.6 * atr)
+        and (pos_in_wave <= 0.80)
     )
     bull_breakout = (
         (prev_close > float(c_last["ema20"]) > float(c_last["ema50"]))
@@ -333,6 +357,7 @@ def evaluate_coin_ready_to_fly(symbol):
                 "score": score,
             }
 
+    # Breakout Turun (Tolak jika sudah berada di 20% dasar jurang gelombang 48 candle seperti BLESSUSDT)
     bear_1h = (h_last["close"] < h_last["ema50"]) and (h_last["ema20"] < h_last["ema50"])
     lower_wick = float(min(c_last["open"], c_last["close"]) - c_last["low"])
     live_bounce_from_prev = price - prev_close
@@ -341,6 +366,7 @@ def evaluate_coin_ready_to_fly(symbol):
         and (price < float(live_bar["ema20"]))
         and (price <= live_open + (0.35 * atr))
         and (live_bounce_from_prev <= 0.6 * atr)
+        and (pos_in_wave >= 0.20)
     )
     bear_breakout = (
         (prev_close < float(c_last["ema20"]) < float(c_last["ema50"]))
@@ -570,7 +596,7 @@ def write_report(avail, equity, active_count, daily_dd_pct):
         f"Ekuitas Saat Ini: {equity:.4f} USDT",
         f"Perubahan Harian: {daily_dd_pct:+.2f}%",
         f"Slot Aktif      : {active_count}/{MAX_SLOTS} (Alokasi {int(RISK_PER_TRADE*100)}%)",
-        f"Radar Pemindai  : Top {MAX_SCAN_CANDIDATES} Kripto Breakout (Vol 1.25x-3.2x)",
+        f"Radar Pemindai  : Top {MAX_SCAN_CANDIDATES} Kripto Murni (Anti-Dasar/Pucuk)",
         "==========================================",
     ]
     with open(REPORT_FILE, "w", encoding="utf-8") as f:
@@ -610,7 +636,7 @@ def main():
         write_report(avail, equity, 0, daily_change_pct)
         return
 
-    print(f"[SLOT KOSONG] Memindai {MAX_SCAN_CANDIDATES} kripto lincah untuk mencari 1 breakout siap terbang...")
+    print(f"[SLOT KOSONG] Memindai {MAX_SCAN_CANDIDATES} kripto murni untuk mencari 1 breakout siap terbang...")
     symbols = get_top_liquid_symbols(contracts_info)
     btc_danger = is_btc_critical_drop()
 
@@ -631,7 +657,7 @@ def main():
         )
         open_position(best_signal, equity, contracts_info, state)
     else:
-        print("[HOLD] Belum ada kripto yang lolos validasi breakout live saat ini.")
+        print("[HOLD] Belum ada kripto murni yang lolos validasi breakout live saat ini.")
 
     write_report(avail, equity, len(get_open_positions()), daily_change_pct)
 
