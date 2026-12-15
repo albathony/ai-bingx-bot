@@ -1,9 +1,9 @@
 ==========================================
    LAPORAN BOT FULL TEKNIKAL TOP 30       
 ==========================================
-UPDATE TERAKHIR : 2026-12-15 21:15:52 WIB
+UPDATE TERAKHIR : 2026-12-15 21:20:49 WIB
 Saldo Tersedia  : 36.8745 USDT
-Ekuitas Saat Ini: 40.7482 USDT
+Ekuitas Saat Ini: 41.2138 USDT
 Perubahan Harian: +0.00%
 Slot Aktif      : 1/1 (Alokasi 35%)
 Radar Pemindai  : Top 30 Kripto (Full Teknikal ala BTC/PEPE)
