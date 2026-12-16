@@ -1,9 +1,9 @@
 ==========================================
    LAPORAN BOT KOIN BARU <= 7 HARI (PATAH)
 ==========================================
-UPDATE TERAKHIR : 2026-12-17 00:10:48 WIB
-Saldo Tersedia  : 35.1217 USDT
-Ekuitas Saat Ini: 40.9315 USDT
+UPDATE TERAKHIR : 2026-12-17 00:16:11 WIB
+Saldo Tersedia  : 33.9472 USDT
+Ekuitas Saat Ini: 40.1884 USDT
 Perubahan Harian: +0.00%
 Slot Aktif      : 1/1 (Alokasi 15% | Max SL 8%)
 Filter Wajib    : Usia <= 7 Hari + Benar-Benar Patah EMA20 & RSI < 48
