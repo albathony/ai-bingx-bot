@@ -26,7 +26,6 @@ DAILY_DRAWDOWN_LIMIT = 0.15
 MAX_STAGNANT_HOURS = 3.0
 MIN_24H_VOLUME_USDT = 300_000.0
 MAX_SCAN_CANDIDATES = 12
-MIN_NET_MOVE_PCT = 0.0080
 MIN_ATR_PCT = 0.0045
 TRAILING_ACTIVATION_PCT = 0.040
 TRAILING_CALLBACK_RATE = 0.035
@@ -182,7 +181,7 @@ def is_fresh_listing_max_1_week(symbol):
     return age_days <= (MAX_LISTING_DAYS + 0.25), round(age_days, 1)
 
 def get_fresh_movers(contracts_info):
-    """Mengambil kandidat kripto murni yang aktif bergerak, lalu menyaring usia listing <= 7 hari."""
+    """Mengambil kandidat kripto murni aktif bergerak, lalu menyaring usia listing <= 7 hari."""
     res = bingx_request("GET", "/openApi/swap/v2/quote/ticker")
     candidates = []
     if res.get("code") == 0:
@@ -227,9 +226,9 @@ def compute_indicators(df):
     return df
 
 def evaluate_fresh_listing_setup(symbol, raw_pct_24h, age_days):
-    """Fokus koin listing <= 1 minggu dengan SL ketat max 10% di balik candle pemicu."""
+    """Wajib Benar-Benar Patah (Tembus Bawah EMA20 + Lower High Huruf M + RSI < 48) pada Koin Baru <= 7 Hari."""
     df_15m = fetch_klines(symbol, "15m", 80)
-    if df_15m is None or len(df_15m) < 16:
+    if df_15m is None or len(df_15m) < 24:
         return None
 
     df_15m = compute_indicators(df_15m)
@@ -241,6 +240,9 @@ def evaluate_fresh_listing_setup(symbol, raw_pct_24h, age_days):
     prev_close = float(c_last["close"])
     prev_high = float(c_last["high"])
     prev_low = float(c_last["low"])
+    ema20_prev = float(c_last["ema20"])
+    ema20_live = float(live_bar["ema20"])
+    ema20_earlier = float(df_15m.iloc[-5]["ema20"])
     atr = float(c_last["atr"])
     rsi = float(c_last["rsi"])
     vol = float(c_last["volume"])
@@ -256,23 +258,43 @@ def evaluate_fresh_listing_setup(symbol, raw_pct_24h, age_days):
     if candle_range <= 0 or (body_size / candle_range) < 0.42 or vol_ratio < 0.90:
         return None
 
-    lookback = min(len(df_15m) - 2, 24)
-    box = df_15m.iloc[-(lookback + 2):-2]
-    box_high = float(box["high"].max())
-    box_low = float(box["low"].min())
+    # Struktur 24 candle (6 jam terakhir) dibagi menjadi gelombang puncak utama (12 candle awal) & pantulan gagal (12 candle akhir)
+    win_24 = df_15m.iloc[-26:-2]
+    first_half = win_24.iloc[:12]
+    second_half = win_24.iloc[12:]
 
-    # 1. SHORT Patah Puncak Listing Baru (prioritas utama setelah pump)
-    if (prev_close < prev_open) and (prev_close < box_low) and (price <= prev_close) and (rsi >= 42.0):
-        sl_price = max(prev_high + (0.45 * atr), price * 1.02)
+    major_peak = float(first_half["high"].max())
+    lower_high_peak = float(second_half["high"].max())
+    neckline_low = float(win_24["low"].min())
+    major_valley = float(first_half["low"].min())
+    higher_low_base = float(second_half["low"].min())
+    breakout_high = float(win_24["high"].max())
+
+    # =========================================================================
+    # 1. SHORT BENAR-BENAR PATAH (Pola Huruf M / Lower High + Jebol EMA20 + RSI < 48)
+    # =========================================================================
+    truly_broken_down = (
+        (lower_high_peak < major_peak)
+        and (prev_close < ema20_prev)
+        and (price < ema20_live)
+        and (ema20_prev < ema20_earlier)
+        and (prev_close < neckline_low)
+        and (prev_close < prev_open)
+        and (price <= prev_close)
+        and (30.0 <= rsi < 48.0)
+    )
+
+    if truly_broken_down:
+        sl_price = max(max(prev_high, ema20_prev) + (0.45 * atr), price * 1.02)
         sl_dist = sl_price - price
         if (sl_dist / price) > MAX_SL_DISTANCE_PCT:
             sl_dist = price * MAX_SL_DISTANCE_PCT
             sl_price = price + sl_dist
-        tp_dist = max(sl_dist * 2.2, price * 0.04)
+        tp_dist = max(sl_dist * 2.3, price * 0.045)
         tp_price = max(price - tp_dist, price * 0.55)
         return {
             "symbol": symbol,
-            "setup": "NEW-LISTING-SHORT",
+            "setup": "TRUE-BREAKDOWN-SHORT",
             "direction": "SHORT",
             "order_side": "SELL",
             "price": price,
@@ -284,18 +306,32 @@ def evaluate_fresh_listing_setup(symbol, raw_pct_24h, age_days):
             "score": abs(raw_pct_24h) + (vol_ratio * 10.0),
         }
 
-    # 2. LONG Gelombang Awal Listing Baru (hanya jika lonjakan 24j <= +65% agar tidak kejar pucuk ekstrem)
-    if raw_pct_24h <= 65.0 and (prev_close > prev_open) and (prev_close > box_high) and (price >= prev_close) and (rsi <= 74.0):
-        sl_price = min(prev_low - (0.45 * atr), price * 0.98)
+    # =========================================================================
+    # 2. LONG GELOMBANG AWAL TERKONFIRMASI (Higher Low + Tembus Atas EMA20 + RSI 52-72)
+    # =========================================================================
+    truly_broken_up = (
+        (raw_pct_24h <= 65.0)
+        and (higher_low_base > major_valley)
+        and (prev_close > ema20_prev)
+        and (price > ema20_live)
+        and (ema20_prev > ema20_earlier)
+        and (prev_close > breakout_high)
+        and (prev_close > prev_open)
+        and (price >= prev_close)
+        and (52.0 <= rsi <= 72.0)
+    )
+
+    if truly_broken_up:
+        sl_price = min(min(prev_low, ema20_prev) - (0.45 * atr), price * 0.98)
         sl_dist = price - sl_price
         if (sl_dist / price) > MAX_SL_DISTANCE_PCT:
             sl_dist = price * MAX_SL_DISTANCE_PCT
             sl_price = price - sl_dist
-        tp_dist = max(sl_dist * 2.2, price * 0.04)
+        tp_dist = max(sl_dist * 2.3, price * 0.045)
         tp_price = price + tp_dist
         return {
             "symbol": symbol,
-            "setup": "NEW-LISTING-LONG",
+            "setup": "TRUE-BREAKOUT-LONG",
             "direction": "LONG",
             "order_side": "BUY",
             "price": price,
@@ -437,12 +473,12 @@ def open_position(signal, equity, contracts_info, state):
     save_state(state)
 
     print(
-        f"[{signal['setup']}] {sym} ({signal['direction']}) | Usia={signal['age_days']}h | 24j={signal['pct_24h']:+.1f}% | "
+        f"[{signal['setup']}] {sym} ({signal['direction']}) | Usia={signal['age_days']}h | RSI={signal['rsi']:.1f} | "
         f"Qty={qty} | Entry~{signal['price']} | SL={signal['sl']:.{spec['pricePrecision']}f} ({ok_sl}) | "
         f"TP={signal['tp']:.{spec['pricePrecision']}f} ({ok_tp}) | TrailingRT@{act_str} ({ok_tr})"
     )
     send_telegram(
-        f"{signal['setup']}: {sym} ({signal['direction']})\nUsia: {signal['age_days']} hari | 24j: {signal['pct_24h']:+.1f}%\n"
+        f"{signal['setup']}: {sym} ({signal['direction']})\nUsia: {signal['age_days']} hari | RSI: {signal['rsi']:.1f}\n"
         f"Entry: {signal['price']} | SL: {signal['sl']:.{spec['pricePrecision']}f}\n"
         f"TP: {signal['tp']:.{spec['pricePrecision']}f} | Trailing RT@{act_str}"
     )
@@ -492,21 +528,21 @@ def manage_active_position(pos, contracts_info, state):
 def write_report(avail, equity, active_count, daily_dd_pct):
     lines = [
         "==========================================",
-        "   LAPORAN BOT SNIPER KOIN BARU <= 7 HARI  ",
+        "   LAPORAN BOT KOIN BARU <= 7 HARI (PATAH)",
         "==========================================",
         f"UPDATE TERAKHIR : {now_wib()}",
         f"Saldo Tersedia  : {avail:.4f} USDT",
         f"Ekuitas Saat Ini: {equity:.4f} USDT",
         f"Perubahan Harian: {daily_dd_pct:+.2f}%",
         f"Slot Aktif      : {active_count}/{MAX_SLOTS} (Alokasi {int(RISK_PER_TRADE*100)}% | Max SL {int(MAX_SL_DISTANCE_PCT*100)}%)",
-        f"Filter Usia     : Listing Baru <= {MAX_LISTING_DAYS} Hari (Trailing RT +4% / 3.5%)",
+        f"Filter Wajib    : Usia <= {MAX_LISTING_DAYS} Hari + Benar-Benar Patah EMA20 & RSI < 48",
         "==========================================",
     ]
     with open(REPORT_FILE, "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
 
 def main():
-    print(f"=== BOT SNIPER KOIN BARU <= {MAX_LISTING_DAYS} HARI ({now_wib()}) ===")
+    print(f"=== BOT SNIPER KOIN BARU <= {MAX_LISTING_DAYS} HARI (BENAR-BENAR PATAH) ({now_wib()}) ===")
     avail, equity = get_account_balance()
     positions = get_open_positions()
     contracts_info = get_contracts_info()
@@ -539,7 +575,7 @@ def main():
         write_report(avail, equity, 0, daily_change_pct)
         return
 
-    print(f"[SLOT KOSONG] Memindai koin listing baru <= {MAX_LISTING_DAYS} hari di BingX...")
+    print(f"[SLOT KOSONG] Memindai koin listing baru <= {MAX_LISTING_DAYS} hari yang benar-benar patah struktur...")
     fresh_movers = get_fresh_movers(contracts_info)
 
     best_signal = None
@@ -553,11 +589,11 @@ def main():
     if best_signal:
         print(
             f"[JUARA #1 {best_signal['setup']}] {best_signal['symbol']} ({best_signal['direction']}) | "
-            f"Usia={best_signal['age_days']}h | 24j={best_signal['pct_24h']:+.1f}%"
+            f"Usia={best_signal['age_days']}h | RSI={best_signal['rsi']:.1f}"
         )
         open_position(best_signal, equity, contracts_info, state)
     else:
-        print(f"[HOLD] Belum ada koin listing baru (<= {MAX_LISTING_DAYS} hari) dengan setup bersih saat ini.")
+        print(f"[HOLD] Belum ada koin listing baru (<= {MAX_LISTING_DAYS} hari) yang benar-benar patah struktur saat ini.")
 
     write_report(avail, equity, len(get_open_positions()), daily_change_pct)
 
