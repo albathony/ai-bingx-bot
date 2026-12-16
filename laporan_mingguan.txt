@@ -1,9 +1,9 @@
 ==========================================
    LAPORAN BOT SNIPER LONJAKAN FANTASTIS 
 ==========================================
-UPDATE TERAKHIR : 2026-12-16 20:20:54 WIB
+UPDATE TERAKHIR : 2026-12-16 20:25:42 WIB
 Saldo Tersedia  : 31.2068 USDT
-Ekuitas Saat Ini: 44.2063 USDT
+Ekuitas Saat Ini: 44.1601 USDT
 Perubahan Harian: +0.00%
 Slot Aktif      : 1/1 (Alokasi 15%)
 Radar Pemindai  : Top 40 Koin Lonjakan 24j (Trailing Ketat 0.65xATR)
