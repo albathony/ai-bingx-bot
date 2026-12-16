@@ -1,9 +1,9 @@
 ==========================================
    LAPORAN BOT TEKNIKAL JALUR MULUS TOP 30
 ==========================================
-UPDATE TERAKHIR : 2026-12-16 10:55:50 WIB
+UPDATE TERAKHIR : 2026-12-16 11:00:59 WIB
 Saldo Tersedia  : 32.6985 USDT
-Ekuitas Saat Ini: 38.3783 USDT
+Ekuitas Saat Ini: 38.6921 USDT
 Perubahan Harian: +0.00%
 Slot Aktif      : 1/1 (Alokasi 35%)
 Radar Pemindai  : Top 30 Kripto (Jalur Mulus + Lock 0.55x ATR)
