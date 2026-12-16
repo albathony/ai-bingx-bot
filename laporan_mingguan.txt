@@ -1,9 +1,9 @@
 ==========================================
    LAPORAN BOT SNIPER KOIN BARU <= 7 HARI  
 ==========================================
-UPDATE TERAKHIR : 2026-12-16 22:01:06 WIB
+UPDATE TERAKHIR : 2026-12-16 22:06:04 WIB
 Saldo Tersedia  : 37.6936 USDT
-Ekuitas Saat Ini: 42.8323 USDT
+Ekuitas Saat Ini: 41.7840 USDT
 Perubahan Harian: +0.00%
 Slot Aktif      : 1/1 (Alokasi 15% | Max SL 10%)
 Filter Usia     : Listing Baru <= 7 Hari (Trailing RT +4% / 3.5%)
