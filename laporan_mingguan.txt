@@ -1,9 +1,9 @@
 ==========================================
    LAPORAN BOT ADAPTIF 4 DNA TOP 10       
 ==========================================
-UPDATE TERAKHIR : 2026-12-16 21:50:55 WIB
+UPDATE TERAKHIR : 2026-12-16 21:55:47 WIB
 Saldo Tersedia  : 37.6936 USDT
-Ekuitas Saat Ini: 42.8773 USDT
+Ekuitas Saat Ini: 42.9807 USDT
 Perubahan Harian: +0.00%
 Slot Aktif      : 1/1 (Alokasi 15% | Max SL 80%)
 Radar Pemindai  : Top 10 Koin Lonjakan (4 DNA + Trailing RT)
