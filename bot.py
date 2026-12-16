@@ -20,12 +20,12 @@ REPORT_FILE = "laporan_mingguan.txt"
 
 MAX_SLOTS = 1
 RISK_PER_TRADE = 0.15
-MAX_SL_DISTANCE_PCT = 0.045
+MAX_SL_DISTANCE_PCT = 0.22
 DAILY_DRAWDOWN_LIMIT = 0.15
-MAX_STAGNANT_HOURS = 2.5
+MAX_STAGNANT_HOURS = 3.0
 MIN_24H_VOLUME_USDT = 300_000.0
-MAX_SCAN_CANDIDATES = 40
-MIN_NET_MOVE_PCT = 0.0050
+MAX_SCAN_CANDIDATES = 10
+MIN_NET_MOVE_PCT = 0.0080
 MIN_ATR_PCT = 0.0045
 DEFAULT_LEVERAGE = 4
 LEVERAGE_MAP = {"BTC-USDT": 5, "ETH-USDT": 5}
@@ -149,8 +149,8 @@ def get_contracts_info():
                 }
     return info
 
-def get_top_movers_symbols(contracts_info):
-    """Mengurutkan kripto murni berdasarkan persentase lonjakan 24 jam terbesar (Top Movers / New Listing)."""
+def get_top_10_movers(contracts_info):
+    """Mengambil Top 10 kripto murni dengan pergerakan persentase 24 jam terbesar."""
     res = bingx_request("GET", "/openApi/swap/v2/quote/ticker")
     candidates = []
     if res.get("code") == 0:
@@ -158,10 +158,10 @@ def get_top_movers_symbols(contracts_info):
             sym = t.get("symbol", "")
             if sym in contracts_info:
                 vol_usdt = float(t.get("quoteVolume", 0))
-                pct_change = abs(float(t.get("priceChangePercent", 0)))
-                if vol_usdt >= MIN_24H_VOLUME_USDT and pct_change >= 6.0:
-                    candidates.append((sym, pct_change, vol_usdt))
-    candidates.sort(key=lambda x: x[1], reverse=True)
+                raw_pct = float(t.get("priceChangePercent", 0))
+                if vol_usdt >= MIN_24H_VOLUME_USDT and abs(raw_pct) >= 8.0:
+                    candidates.append((sym, raw_pct, vol_usdt))
+    candidates.sort(key=lambda x: abs(x[1]), reverse=True)
     return [(c[0], c[1]) for c in candidates[:MAX_SCAN_CANDIDATES]]
 
 def fetch_klines(symbol, interval, limit=100):
@@ -213,81 +213,43 @@ def compute_indicators(df):
     df["minus_di"] = minus_di.fillna(0.0)
     return df
 
-def calc_structural_sl(direction, price, atr, box_high, box_low):
-    """Stop Loss Struktural berdasarkan batas kotak konsolidasi terbaru + bantalan 0.35x ATR."""
-    if direction == "LONG":
-        raw_sl = box_low - (0.35 * atr)
-        sl_dist = price - raw_sl
-    else:
-        raw_sl = box_high + (0.35 * atr)
-        sl_dist = raw_sl - price
-
-    sl_dist = max(sl_dist, 1.35 * atr)
-    sl_dist = min(sl_dist, 2.40 * atr)
-    sl_price = (price - sl_dist) if direction == "LONG" else (price + sl_dist)
-    return sl_price, sl_dist
-
-def calc_technical_tp(direction, price, atr, sl_dist, df_15m, df_1h):
-    """Take Profit Teknikal mengincar gelombang tinggi untuk koin lonjakan fantastis (min 1.8x SL)."""
+def calc_adaptive_tp(direction, price, atr, sl_dist, df_15m, df_1h):
     hist_15m = df_15m.iloc[-48:-2]
     hist_1h = df_1h.iloc[-36:-1]
 
     if direction == "LONG":
-        wave_low = float(hist_15m["low"].min())
         wave_high = float(hist_15m["high"].max())
-        recent_low = float(df_15m.iloc[-12:-2]["low"].min())
-        measured_target = recent_low + (wave_high - wave_low)
-
-        ceilings = []
-        for lvl in [wave_high, float(hist_1h["high"].max())]:
-            if lvl > price + (1.5 * atr):
-                ceilings.append(lvl - (0.20 * atr))
-
-        if ceilings:
-            struct_tp = max(ceilings)
-        elif measured_target > price + (1.6 * atr):
-            struct_tp = measured_target - (0.20 * atr)
-        else:
-            struct_tp = price + (3.2 * atr)
-
-        tp_dist = struct_tp - price
-        tp_dist = max(tp_dist, 1.80 * sl_dist)
-        tp_dist = min(tp_dist, max(4.2 * atr, 2.8 * sl_dist))
+        h1_high = float(hist_1h["high"].max())
+        ceilings = [lvl - (0.20 * atr) for lvl in [wave_high, h1_high] if lvl > price + (2.0 * atr)]
+        struct_tp = max(ceilings) if ceilings else (price + (4.5 * atr))
+        tp_dist = max(struct_tp - price, 2.2 * sl_dist)
+        tp_dist = min(tp_dist, price * 0.45)
         return price + tp_dist, tp_dist
-
     else:
-        wave_high = float(hist_15m["high"].max())
         wave_low = float(hist_15m["low"].min())
-        recent_high = float(df_15m.iloc[-12:-2]["high"].max())
-        measured_target = recent_high - (wave_high - wave_low)
-
-        floors = []
-        for lvl in [wave_low, float(hist_1h["low"].min())]:
-            if lvl < price - (1.5 * atr):
-                floors.append(lvl + (0.20 * atr))
-
-        if floors:
-            struct_tp = min(floors)
-        elif measured_target < price - (1.6 * atr):
-            struct_tp = measured_target + (0.20 * atr)
-        else:
-            struct_tp = price - (3.2 * atr)
-
-        tp_dist = price - struct_tp
-        tp_dist = max(tp_dist, 1.80 * sl_dist)
-        tp_dist = min(tp_dist, max(4.2 * atr, 2.8 * sl_dist))
+        h1_low = float(hist_1h["low"].min())
+        floors = [lvl + (0.20 * atr) for lvl in [wave_low, h1_low] if lvl < price - (2.0 * atr)]
+        struct_tp = min(floors) if floors else (price - (4.5 * atr))
+        tp_dist = max(price - struct_tp, 2.2 * sl_dist)
+        tp_dist = min(tp_dist, price * 0.45)
         return price - tp_dist, tp_dist
 
-def evaluate_fantastic_mover(symbol, pct_24h):
-    """Pemburu Gelombang Berulang pada Koin Lonjakan Fantastis / Listing Baru ala BROKUSDT."""
+def evaluate_4dna_market(symbol, raw_pct_24h):
+    """Deteksi Mandiri 4 DNA Pasar:
+    1. DNA Gergaji/Jarum Liar -> Blokir Otomatis
+    2. DNA Istirahat Pasca-Bantingan (Volume menyusut) -> Sabar / Tunggu ledakan baru
+    3. DNA Ledakan Vertikal (Parabolic Pump >= 75%, seperti AGENC/BROK) -> Fokus SHORT patah puncak
+    4. DNA Tangga Tren Mulus (Steady Uptrend/Downtrend, seperti ARK) -> Fokus searah tangga
+    """
     df_1h = fetch_klines(symbol, "1h", 72)
     df_15m = fetch_klines(symbol, "15m", 90)
-    if df_1h is None or df_15m is None or len(df_1h) < 30 or len(df_15m) < 40:
+    if df_1h is None or df_15m is None or len(df_1h) < 25 or len(df_15m) < 40:
         return None
 
     df_1h = compute_indicators(df_1h)
     df_15m = compute_indicators(df_15m)
 
+    h_last = df_1h.iloc[-2]
     c_last = df_15m.iloc[-2]
     live_bar = df_15m.iloc[-1]
 
@@ -296,6 +258,7 @@ def evaluate_fantastic_mover(symbol, pct_24h):
     prev_close = float(c_last["close"])
     prev_high = float(c_last["high"])
     prev_low = float(c_last["low"])
+    ema20_15m = float(c_last["ema20"])
     atr = float(c_last["atr"])
     adx = float(c_last["adx"])
     rsi = float(c_last["rsi"])
@@ -303,30 +266,32 @@ def evaluate_fantastic_mover(symbol, pct_24h):
     vol_ma = float(c_last["vol_ma20"])
     atr_pct = atr / price if price > 0 else 0.0
 
-    if price <= 0 or atr <= 0 or atr_pct < MIN_ATR_PCT or adx < 20.0:
+    if price <= 0 or atr <= 0 or atr_pct < MIN_ATR_PCT or vol_ma <= 0:
         return None
 
+    vol_ratio = vol / vol_ma
     candle_range = prev_high - prev_low
     body_size = abs(prev_close - prev_open)
-    if candle_range <= 0 or candle_range > 2.3 * atr:
-        return None
-    # Wajib candle pemicu berbadan padat (minimal 45% dari rentang candle)
-    if (body_size / candle_range) < 0.45:
+    if candle_range <= 0:
         return None
 
-    vol_ratio = (vol / vol_ma) if vol_ma > 0 else 1.0
-    if vol_ratio < 1.05 or vol_ratio > 3.50:
+    # =========================================================================
+    # DNA 1: BLOKIR GERGAJI / JARUM LIAR (Choppy Whipsaw)
+    # =========================================================================
+    recent_5 = df_15m.iloc[-6:-1]
+    ranges_5 = (recent_5["high"] - recent_5["low"]).replace(0, np.nan)
+    bodies_5 = (recent_5["close"] - recent_5["open"]).abs()
+    cleanliness = float((bodies_5 / ranges_5).fillna(0.0).mean())
+    if cleanliness < 0.40 or (body_size / candle_range) < 0.42:
         return None
 
-    # Kotak konsolidasi dinamis 10 candle terakhir (menangkap gelombang ke-1, ke-2, ke-3 pada koin yang sama)
-    box_10 = df_15m.iloc[-12:-2]
-    box_high = float(box_10["high"].max())
-    box_low = float(box_10["low"].min())
-    box_span = box_high - box_low
-    if box_span <= 0 or box_span > 3.5 * atr:
+    # =========================================================================
+    # DNA 2: ISTIRAHAT PASCA-BANTINGAN (Coiling Base - seperti POWERUSDT saat sepi)
+    # Jika volume menyusut < 0.85x rata-rata, tahan diri menunggu ledakan baru
+    # =========================================================================
+    if vol_ratio < 0.85:
         return None
 
-    # Struktur puncak/dasar 36 candle (9 jam terakhir) untuk membaca patah puncak ala BROKUSDT
     struct_36 = df_15m.iloc[-38:-2]
     peak_36 = float(struct_36["high"].max())
     valley_36 = float(struct_36["low"].min())
@@ -335,75 +300,121 @@ def evaluate_fantastic_mover(symbol, pct_24h):
         return None
     pos_in_36 = (price - valley_36) / span_36
 
-    # =========================================================================
-    # MOMEN A: PATAH PUNCAK SETELAH PUMP (SHORT ALA BROKUSDT)
-    # Koin sudah melonjak tinggi, gagal tembus puncak, lalu menjebol lantai kotak 10 candle
-    # =========================================================================
-    failed_top = (box_high < peak_36) and (pos_in_36 >= 0.30)
-    bear_break = (
-        (prev_close < box_low)
-        and (price <= prev_close)
-        and (price < float(live_bar["ema20"]))
-        and (prev_close < prev_open)
-        and (32.0 <= rsi <= 62.0)
-    )
+    box_8 = df_15m.iloc[-10:-2]
+    box_high = float(box_8["high"].max())
+    box_low = float(box_8["low"].min())
 
-    if failed_top and bear_break:
-        sl_price, sl_dist = calc_structural_sl("SHORT", price, atr, box_high, box_low)
-        if (sl_dist / price) <= MAX_SL_DISTANCE_PCT:
-            tp_price, tp_dist = calc_technical_tp("SHORT", price, atr, sl_dist, df_15m, df_1h)
+    # =========================================================================
+    # DNA 3: LEDAKAN VERTIKAL / PARABOLIC PUMP (seperti AGENCUSDT +170% / BROKUSDT)
+    # Lonjakan >= +75% atau harga melejit jauh > 2.4x ATR di atas EMA20 lalu patah puncak
+    # =========================================================================
+    is_parabolic = (raw_pct_24h >= 75.0) or ((peak_36 - ema20_15m) > 2.4 * atr and raw_pct_24h >= 35.0)
+    if is_parabolic:
+        # Hanya incar SHORT patah puncak vertikal (dilarang kejar LONG di pucuk parabolik)
+        parabolic_reject = (
+            (prev_close < prev_open)
+            and (prev_high < peak_36)
+            and (prev_close < float(df_15m.iloc[-3]["low"]))
+            and (price <= prev_close)
+            and (pos_in_36 >= 0.45)
+            and (40.0 <= rsi <= 78.0)
+        )
+        if parabolic_reject:
+            sl_dist = max((peak_36 - price) + (0.35 * atr), 1.80 * atr)
+            sl_dist = min(sl_dist, price * MAX_SL_DISTANCE_PCT)
+            tp_price, tp_dist = calc_adaptive_tp("SHORT", price, atr, sl_dist, df_15m, df_1h)
             if (tp_dist / price) >= MIN_NET_MOVE_PCT:
-                score = pct_24h + adx + (vol_ratio * 5.0)
+                score = abs(raw_pct_24h) + (cleanliness * 30.0) + (vol_ratio * 5.0)
                 return {
                     "symbol": symbol,
-                    "setup": "PATAH-PUNCAK-SHORT",
+                    "dna": "DNA-PARABOLIC-SHORT",
                     "direction": "SHORT",
                     "order_side": "SELL",
                     "price": price,
-                    "sl": sl_price,
+                    "sl": price + sl_dist,
                     "tp": tp_price,
                     "atr": atr,
                     "adx": adx,
                     "rsi": rsi,
-                    "pct_24h": pct_24h,
-                    "vol_ratio": vol_ratio,
+                    "pct_24h": raw_pct_24h,
+                    "act_pct": 0.045,
+                    "cb_rate": 0.040,
                     "score": score,
                 }
+        return None
 
     # =========================================================================
-    # MOMEN B: LANJUT TERBANG GELOMBANG BERIKUTNYA (LONG BREAKOUT KOTAK)
-    # Koin istirahat menyamping di atas lembah, lalu menembus atap kotak 10 candle
+    # DNA 4: TANGGA TREN MULUS (Steady Trend - seperti ARKUSDT +28%)
+    # Bergerak bertangga searah EMA20/50 dengan ADX >= 23, ikut searah tangga (bukan dilawan)
     # =========================================================================
-    healthy_base = (box_low > valley_36) and (pos_in_36 <= 0.78)
-    bull_break = (
-        (prev_close > box_high)
+    if adx < 23.0 or vol_ratio > 3.20:
+        return None
+
+    # Tangga Naik Mulus -> LONG
+    steady_up = (
+        (h_last["close"] > h_last["ema20"] > h_last["ema50"])
+        and (prev_close > box_high)
         and (price >= prev_close)
         and (price > float(live_bar["ema20"]))
-        and (prev_close > prev_open)
-        and (40.0 <= rsi <= 70.0)
+        and (c_last["plus_di"] > c_last["minus_di"])
+        and (46.0 <= rsi <= 68.0)
+        and (pos_in_36 <= 0.85)
     )
+    if steady_up:
+        sl_dist = max((price - box_low) + (0.40 * atr), 1.45 * atr)
+        sl_dist = min(sl_dist, price * 0.14)
+        tp_price, tp_dist = calc_adaptive_tp("LONG", price, atr, sl_dist, df_15m, df_1h)
+        if (tp_dist / price) >= MIN_NET_MOVE_PCT:
+            score = abs(raw_pct_24h) + adx + (cleanliness * 30.0)
+            return {
+                "symbol": symbol,
+                "dna": "DNA-TANGGA-LONG",
+                "direction": "LONG",
+                "order_side": "BUY",
+                "price": price,
+                "sl": price - sl_dist,
+                "tp": tp_price,
+                "atr": atr,
+                "adx": adx,
+                "rsi": rsi,
+                "pct_24h": raw_pct_24h,
+                "act_pct": 0.035,
+                "cb_rate": 0.030,
+                "score": score,
+            }
 
-    if healthy_base and bull_break:
-        sl_price, sl_dist = calc_structural_sl("LONG", price, atr, box_high, box_low)
-        if (sl_dist / price) <= MAX_SL_DISTANCE_PCT:
-            tp_price, tp_dist = calc_technical_tp("LONG", price, atr, sl_dist, df_15m, df_1h)
-            if (tp_dist / price) >= MIN_NET_MOVE_PCT:
-                score = pct_24h + adx + (vol_ratio * 5.0)
-                return {
-                    "symbol": symbol,
-                    "setup": "GELOMBANG-TERBANG-LONG",
-                    "direction": "LONG",
-                    "order_side": "BUY",
-                    "price": price,
-                    "sl": sl_price,
-                    "tp": tp_price,
-                    "atr": atr,
-                    "adx": adx,
-                    "rsi": rsi,
-                    "pct_24h": pct_24h,
-                    "vol_ratio": vol_ratio,
-                    "score": score,
-                }
+    # Tangga Turun Mulus -> SHORT
+    steady_down = (
+        (h_last["close"] < h_last["ema20"] < h_last["ema50"])
+        and (prev_close < box_low)
+        and (price <= prev_close)
+        and (price < float(live_bar["ema20"]))
+        and (c_last["minus_di"] > c_last["plus_di"])
+        and (32.0 <= rsi <= 54.0)
+        and (pos_in_36 >= 0.15)
+    )
+    if steady_down:
+        sl_dist = max((box_high - price) + (0.40 * atr), 1.45 * atr)
+        sl_dist = min(sl_dist, price * 0.14)
+        tp_price, tp_dist = calc_adaptive_tp("SHORT", price, atr, sl_dist, df_15m, df_1h)
+        if (tp_dist / price) >= MIN_NET_MOVE_PCT:
+            score = abs(raw_pct_24h) + adx + (cleanliness * 30.0)
+            return {
+                "symbol": symbol,
+                "dna": "DNA-TANGGA-SHORT",
+                "direction": "SHORT",
+                "order_side": "SELL",
+                "price": price,
+                "sl": price + sl_dist,
+                "tp": tp_price,
+                "atr": atr,
+                "adx": adx,
+                "rsi": rsi,
+                "pct_24h": raw_pct_24h,
+                "act_pct": 0.035,
+                "cb_rate": 0.030,
+                "score": score,
+            }
 
     return None
 
@@ -452,6 +463,29 @@ def place_only_tp(symbol, direction, qty, tp_price, price_prec):
         tp_params["workingType"] = "CONTRACT_PRICE"
         res_tp = bingx_request("POST", "/openApi/swap/v2/trade/order", tp_params, signed=True)
     return res_tp.get("code") == 0
+
+def place_adaptive_trailing_stop(symbol, direction, qty, entry_price, act_pct, cb_rate, price_prec):
+    """TRAILING_STOP_MARKET Real-Time Server BingX yang menyesuaikan jarak napas sesuai DNA koin."""
+    close_side = "SELL" if direction == "LONG" else "BUY"
+    pos_side = "LONG" if direction == "LONG" else "SHORT"
+    act_price = entry_price * (1.0 + act_pct) if direction == "LONG" else entry_price * (1.0 - act_pct)
+    act_str = f"{act_price:.{price_prec}f}"
+
+    tr_params = {
+        "symbol": symbol,
+        "side": close_side,
+        "type": "TRAILING_STOP_MARKET",
+        "activationPrice": act_str,
+        "priceRate": cb_rate,
+        "quantity": qty,
+        "workingType": "MARK_PRICE",
+    }
+    res_tr = bingx_request("POST", "/openApi/swap/v2/trade/order", tr_params, signed=True)
+    if res_tr.get("code") != 0:
+        tr_params["positionSide"] = pos_side
+        tr_params["workingType"] = "CONTRACT_PRICE"
+        res_tr = bingx_request("POST", "/openApi/swap/v2/trade/order", tr_params, signed=True)
+    return res_tr.get("code") == 0, act_str
 
 def close_position_market(symbol, direction, qty):
     close_side = "SELL" if direction == "LONG" else "BUY"
@@ -503,6 +537,9 @@ def open_position(signal, equity, contracts_info, state):
 
     ok_sl = place_only_sl(sym, signal["direction"], qty, signal["sl"], spec["pricePrecision"])
     ok_tp = place_only_tp(sym, signal["direction"], qty, signal["tp"], spec["pricePrecision"])
+    ok_tr, act_str = place_adaptive_trailing_stop(
+        sym, signal["direction"], qty, signal["price"], signal["act_pct"], signal["cb_rate"], spec["pricePrecision"]
+    )
 
     state["active_trade"] = {
         "symbol": sym,
@@ -512,12 +549,14 @@ def open_position(signal, equity, contracts_info, state):
     save_state(state)
 
     print(
-        f"[SNIPER {signal['setup']}] {sym} ({signal['direction']}) | 24j={signal['pct_24h']:.1f}% | ADX={signal['adx']:.1f} | "
-        f"Qty={qty} | Entry~{signal['price']} | SL={signal['sl']:.{spec['pricePrecision']}f} ({ok_sl}) | TP={signal['tp']:.{spec['pricePrecision']}f} ({ok_tp})"
+        f"[{signal['dna']}] {sym} ({signal['direction']}) | 24j={signal['pct_24h']:+.1f}% | Qty={qty} | "
+        f"Entry~{signal['price']} | SL={signal['sl']:.{spec['pricePrecision']}f} ({ok_sl}) | "
+        f"TP={signal['tp']:.{spec['pricePrecision']}f} ({ok_tp}) | TrailingRT@{act_str} ({ok_tr})"
     )
     send_telegram(
-        f"{signal['setup']}: {sym} ({signal['direction']})\n24j: {signal['pct_24h']:.1f}% | ADX: {signal['adx']:.1f}\n"
-        f"Entry: {signal['price']} | SL: {signal['sl']:.{spec['pricePrecision']}f} | TP: {signal['tp']:.{spec['pricePrecision']}f}"
+        f"{signal['dna']}: {sym} ({signal['direction']})\n24j: {signal['pct_24h']:+.1f}% | RSI: {signal['rsi']:.1f}\n"
+        f"Entry: {signal['price']} | SL: {signal['sl']:.{spec['pricePrecision']}f}\n"
+        f"TP: {signal['tp']:.{spec['pricePrecision']}f} | Trailing RT@{act_str}"
     )
     return True
 
@@ -534,7 +573,7 @@ def manage_active_position(pos, contracts_info, state):
         direction = "LONG" if amt > 0 else "SHORT"
 
     orders = get_open_orders(sym)
-    sl_orders = [o for o in orders if "STOP" in o.get("type", "") and "PROFIT" not in o.get("type", "")]
+    sl_orders = [o for o in orders if "STOP" in o.get("type", "") and "PROFIT" not in o.get("type", "") and "TRAILING" not in o.get("type", "")]
     if not sl_orders:
         print(f"[MANUAL LOCK] {sym} ({direction}) terdeteksi tanpa order SL bot / order manual pemilik. Bot tidak ikut campur.")
         return
@@ -553,85 +592,33 @@ def manage_active_position(pos, contracts_info, state):
         if close_position_market(sym, direction, qty):
             state.pop("active_trade", None)
             save_state(state)
-            print(f"[TIME-STOP {MAX_STAGNANT_HOURS:.1f}J] {sym} bergerak datar ({move_pct*100:+.2f}%). Posisi ditutup agar slot siap menangkap lonjakan berikutnya.")
+            print(f"[TIME-STOP {MAX_STAGNANT_HOURS:.1f}J] {sym} bergerak datar ({move_pct*100:+.2f}%). Posisi ditutup agar slot siap menangkap peluang berikutnya.")
             return
 
-    df = fetch_klines(sym, "15m", 60)
-    if df is None or len(df) < 30 or sym not in contracts_info:
-        return
-    df = compute_indicators(df)
-    atr = float(df.iloc[-2]["atr"])
-    prec = contracts_info[sym]["pricePrecision"]
-
-    # Trailing Ketat 3 Tahap:
-    # Tahap 1 (Profit >= 0.45x ATR): Bebas rugi super cepat (±0.20% di atas/bawah entry)
-    # Tahap 2 (Profit >= 0.80x ATR): Kunci profit bersih awal (±0.50%)
-    # Tahap 3 (Profit >= 1.15x ATR): Trailing rapat menempel 0.65x ATR di belakang harga
-    if direction == "LONG":
-        gain = mark_price - entry_price
-        target_sl = None
-        stage_label = ""
-        if gain >= (1.15 * atr):
-            target_sl = max(entry_price * 1.0055, mark_price - (0.65 * atr))
-            stage_label = "TAHAP 3 TRAILING KETAT 0.65xATR"
-        elif gain >= (0.80 * atr):
-            target_sl = entry_price * 1.0050
-            stage_label = "TAHAP 2 KUNCI PROFIT +0.50%"
-        elif gain >= (0.45 * atr):
-            target_sl = entry_price * 1.0020
-            stage_label = "TAHAP 1 BEBAS RUGI (+0.20%)"
-
-        if target_sl is not None:
-            for o in sl_orders:
-                old_sl = float(o.get("stopPrice", 0))
-                if target_sl > old_sl * 1.0005:
-                    if place_only_sl(sym, direction, qty, target_sl, prec):
-                        bingx_request("DELETE", "/openApi/swap/v2/trade/order", {"symbol": sym, "orderId": o["orderId"]}, signed=True)
-                        print(f"[{stage_label}] {sym} SL maju ke {target_sl:.{prec}f}")
-                    return
-    else:
-        gain = entry_price - mark_price
-        target_sl = None
-        stage_label = ""
-        if gain >= (1.15 * atr):
-            target_sl = min(entry_price * 0.9945, mark_price + (0.65 * atr))
-            stage_label = "TAHAP 3 TRAILING KETAT 0.65xATR"
-        elif gain >= (0.80 * atr):
-            target_sl = entry_price * 0.9950
-            stage_label = "TAHAP 2 KUNCI PROFIT -0.50%"
-        elif gain >= (0.45 * atr):
-            target_sl = entry_price * 0.9980
-            stage_label = "TAHAP 1 BEBAS RUGI (-0.20%)"
-
-        if target_sl is not None:
-            for o in sl_orders:
-                old_sl = float(o.get("stopPrice", 999999999))
-                if target_sl < old_sl * 0.9995:
-                    if place_only_sl(sym, direction, qty, target_sl, prec):
-                        bingx_request("DELETE", "/openApi/swap/v2/trade/order", {"symbol": sym, "orderId": o["orderId"]}, signed=True)
-                        print(f"[{stage_label}] {sym} SL maju ke {target_sl:.{prec}f}")
-                    return
-
-    print(f"[KAWAL POSISI] {sym} ({direction}) aktif ({elapsed_hours:.1f}j) | Entry={entry_price} | Harga={mark_price}")
+    tr_orders = [o for o in orders if "TRAILING" in o.get("type", "")]
+    print(
+        f"[KAWAL ADAPTIF] {sym} ({direction}) aktif ({elapsed_hours:.1f}j) | Entry={entry_price} | "
+        f"Harga={mark_price} ({move_pct*100:+.2f}%) | TrailingRT={'AKTIF' if tr_orders else 'STANDBY'}"
+    )
 
 def write_report(avail, equity, active_count, daily_dd_pct):
     lines = [
         "==========================================",
-        "   LAPORAN BOT SNIPER LONJAKAN FANTASTIS ",
+        "   LAPORAN BOT ADAPTIF 4 DNA TOP 10       ",
         "==========================================",
         f"UPDATE TERAKHIR : {now_wib()}",
         f"Saldo Tersedia  : {avail:.4f} USDT",
         f"Ekuitas Saat Ini: {equity:.4f} USDT",
         f"Perubahan Harian: {daily_dd_pct:+.2f}%",
-        f"Slot Aktif      : {active_count}/{MAX_SLOTS} (Alokasi {int(RISK_PER_TRADE*100)}%)",
-        f"Radar Pemindai  : Top {MAX_SCAN_CANDIDATES} Koin Lonjakan 24j (Trailing Ketat 0.65xATR)",
+        f"Slot Aktif      : {active_count}/{MAX_SLOTS} (Alokasi {int(RISK_PER_TRADE*100)}% | Max SL {int(MAX_SL_DISTANCE_PCT*100)}%)",
+        f"Radar Pemindai  : Top {MAX_SCAN_CANDIDATES} Koin Lonjakan (4 DNA + Trailing RT)",
         "==========================================",
     ]
     with open(REPORT_FILE, "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
 
 def main():
-    print(f"=== BOT SNIPER KOIN LONJAKAN FANTASTIS ({now_wib()}) ===")
+    print(f"=== BOT ADAPTIF 4 DNA PASAR TOP 10 KRIPTO ({now_wib()}) ===")
     avail, equity = get_account_balance()
     positions = get_open_positions()
     contracts_info = get_contracts_info()
@@ -664,12 +651,12 @@ def main():
         write_report(avail, equity, 0, daily_change_pct)
         return
 
-    print(f"[SLOT KOSONG] Memindai Top {MAX_SCAN_CANDIDATES} koin lonjakan fantastis / listing baru...")
-    movers = get_top_movers_symbols(contracts_info)
+    print(f"[SLOT KOSONG] Memindai Top {MAX_SCAN_CANDIDATES} koin lonjakan berdasarkan 4 DNA perilaku...")
+    movers = get_top_10_movers(contracts_info)
 
     best_signal = None
-    for sym, pct_24h in movers:
-        sig = evaluate_fantastic_mover(sym, pct_24h)
+    for sym, raw_pct in movers:
+        sig = evaluate_4dna_market(sym, raw_pct)
         if sig:
             if best_signal is None or sig["score"] > best_signal["score"]:
                 best_signal = sig
@@ -677,12 +664,12 @@ def main():
 
     if best_signal:
         print(
-            f"[SNIPER #1 {best_signal['setup']}] {best_signal['symbol']} ({best_signal['direction']}) | "
-            f"Lonjakan24j={best_signal['pct_24h']:.1f}% | ADX={best_signal['adx']:.1f} | RSI={best_signal['rsi']:.1f}"
+            f"[JUARA #1 {best_signal['dna']}] {best_signal['symbol']} ({best_signal['direction']}) | "
+            f"24j={best_signal['pct_24h']:+.1f}% | RSI={best_signal['rsi']:.1f}"
         )
         open_position(best_signal, equity, contracts_info, state)
     else:
-        print("[HOLD] Belum ada koin lonjakan fantastis yang membentuk patah struktur bersih saat ini.")
+        print("[HOLD] Belum ada koin di Top 10 yang cocok dengan DNA masuk bersih saat ini.")
 
     write_report(avail, equity, len(get_open_positions()), daily_change_pct)
 
