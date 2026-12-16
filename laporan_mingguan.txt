@@ -1,10 +1,10 @@
 ==========================================
-   LAPORAN BOT TEKNIKAL JALUR MULUS TOP 30
+   LAPORAN BOT SNIPER LONJAKAN FANTASTIS 
 ==========================================
-UPDATE TERAKHIR : 2026-12-16 20:01:09 WIB
+UPDATE TERAKHIR : 2026-12-16 20:10:50 WIB
 Saldo Tersedia  : 31.2068 USDT
-Ekuitas Saat Ini: 43.7518 USDT
+Ekuitas Saat Ini: 43.9909 USDT
 Perubahan Harian: +0.00%
-Slot Aktif      : 1/1 (Alokasi 35%)
-Radar Pemindai  : Top 30 Kripto (Jalur Mulus + Lock 0.55x ATR)
+Slot Aktif      : 1/1 (Alokasi 15%)
+Radar Pemindai  : Top 40 Koin Lonjakan 24j (Trailing Ketat 0.65xATR)
 ==========================================
