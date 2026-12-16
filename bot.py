@@ -23,7 +23,7 @@ RISK_PER_TRADE = 0.35
 MAX_SL_DISTANCE_PCT = 0.045
 DAILY_DRAWDOWN_LIMIT = 0.15
 MAX_STAGNANT_HOURS = 3.0
-MIN_24H_VOLUME_USDT = 15_000_000.0
+MIN_24H_VOLUME_USDT = 20_000_000.0
 MAX_SCAN_CANDIDATES = 30
 MIN_NET_MOVE_PCT = 0.0045
 MIN_ATR_PCT = 0.0040
@@ -223,7 +223,6 @@ def calc_structural_sl(direction, price, atr, df_15m):
         raw_sl = struct_high + (0.35 * atr)
         sl_dist = raw_sl - price
 
-    # Batas napas teknikal minimal 1.4x ATR dan maksimal 2.5x ATR
     sl_dist = max(sl_dist, 1.40 * atr)
     sl_dist = min(sl_dist, 2.50 * atr)
     sl_price = (price - sl_dist) if direction == "LONG" else (price + sl_dist)
@@ -254,7 +253,7 @@ def calc_technical_tp(direction, price, atr, sl_dist, df_15m, df_1h):
 
         tp_dist = struct_tp - price
         tp_dist = max(tp_dist, 1.50 * sl_dist)
-        tp_dist = min(tp_dist, max(3.4 * atr, 2.2 * sl_dist))
+        tp_dist = min(tp_dist, max(3.5 * atr, 2.3 * sl_dist))
         return price + tp_dist, tp_dist
 
     else:
@@ -277,11 +276,11 @@ def calc_technical_tp(direction, price, atr, sl_dist, df_15m, df_1h):
 
         tp_dist = price - struct_tp
         tp_dist = max(tp_dist, 1.50 * sl_dist)
-        tp_dist = min(tp_dist, max(3.4 * atr, 2.2 * sl_dist))
+        tp_dist = min(tp_dist, max(3.5 * atr, 2.3 * sl_dist))
         return price - tp_dist, tp_dist
 
-def evaluate_pure_technical_candidate(symbol):
-    """Teknikal Murni ala Bot BTC/1000PEPE (EMA20/50 1h & 15m + ADX >= 25 + RSI Sehat + SL Struktural)."""
+def evaluate_smooth_technical_candidate(symbol):
+    """5 Indikator Teknikal (EMA, ADX, RSI, ATR, Volume) + Filter Jalur Mulus Anti-Jarum Liar."""
     df_1h = fetch_klines(symbol, "1h", 80)
     df_15m = fetch_klines(symbol, "15m", 100)
     if df_1h is None or df_15m is None or len(df_1h) < 60 or len(df_15m) < 60:
@@ -296,7 +295,10 @@ def evaluate_pure_technical_candidate(symbol):
     live_bar = df_15m.iloc[-1]
 
     price = float(live_bar["close"])
+    prev_open = float(c_last["open"])
     prev_close = float(c_last["close"])
+    prev_high = float(c_last["high"])
+    prev_low = float(c_last["low"])
     atr = float(c_last["atr"])
     adx = float(c_last["adx"])
     rsi = float(c_last["rsi"])
@@ -304,22 +306,31 @@ def evaluate_pure_technical_candidate(symbol):
     vol_ma = float(c_last["vol_ma20"])
     atr_pct = atr / price if price > 0 else 0.0
 
-    # Kekuatan tren teknikal wajib ADX >= 25 & kelincahan minimal terpenuhi
+    # 1. Tenaga Tren (ADX >= 25) & Kelincahan Minimal (ATR)
     if price <= 0 or atr <= 0 or atr_pct < MIN_ATR_PCT or adx < 25.0:
         return None
 
-    # Tolak candle kelelahan ekstrem (> 1.85x ATR) & jarak terlalu jauh dari EMA 20 (> 1.85x ATR)
-    candle_range = float(c_last["high"] - c_last["low"])
+    # 2. Tolak Candle Kelelahan & Jarak Terlalu Jauh dari EMA 20
+    candle_range = prev_high - prev_low
     if candle_range <= 0 or candle_range > 1.85 * atr:
         return None
     if abs(price - float(c_last["ema20"])) > 1.85 * atr:
         return None
 
-    vol_ratio = (vol / vol_ma) if vol_ma > 0 else 1.0
-    if vol_ratio < 0.85:
+    # 3. Filter Jalur Mulus (Anti-Jarum Liar): badan candle dominan terhadap sumbu pada 4 candle terakhir
+    recent_4 = df_15m.iloc[-5:-1]
+    ranges_4 = (recent_4["high"] - recent_4["low"]).replace(0, np.nan)
+    bodies_4 = (recent_4["close"] - recent_4["open"]).abs()
+    cleanliness = float((bodies_4 / ranges_4).fillna(0.0).mean())
+    if cleanliness < 0.45:
         return None
 
-    # Keselarasan Tren Naik (1h & 15m berbaris rapi + EMA50 1h menanjak)
+    # 4. Dukungan Volume Sehat (0.90x - 2.80x rata-rata)
+    vol_ratio = (vol / vol_ma) if vol_ma > 0 else 1.0
+    if vol_ratio < 0.90 or vol_ratio > 2.80:
+        return None
+
+    # 5. Keselarasan Garis Tren EMA 20 & EMA 50 (1h + 15m) + RSI Sehat
     bull_1h = (
         (h_last["close"] > h_last["ema20"] > h_last["ema50"])
         and (h_last["ema50"] > h_prev["ema50"])
@@ -327,8 +338,9 @@ def evaluate_pure_technical_candidate(symbol):
     bull_15m = (
         (prev_close > float(c_last["ema20"]) > float(c_last["ema50"]))
         and (price > float(live_bar["ema20"]))
+        and (price >= prev_close)
         and (c_last["plus_di"] > c_last["minus_di"])
-        and (prev_close > float(c_last["open"]))
+        and (prev_close > prev_open)
     )
 
     if bull_1h and bull_15m and (42.0 <= rsi <= 68.0):
@@ -337,7 +349,7 @@ def evaluate_pure_technical_candidate(symbol):
             return None
         tp_price, tp_dist = calc_technical_tp("LONG", price, atr, sl_dist, df_15m, df_1h)
         if (tp_dist / price) >= MIN_NET_MOVE_PCT:
-            score = adx + (atr_pct * 450) + min(vol_ratio, 2.5) * 3.0
+            score = adx + (cleanliness * 25.0) + (atr_pct * 400) + (vol_ratio * 3.0)
             return {
                 "symbol": symbol,
                 "direction": "LONG",
@@ -349,10 +361,10 @@ def evaluate_pure_technical_candidate(symbol):
                 "adx": adx,
                 "rsi": rsi,
                 "vol_ratio": vol_ratio,
+                "cleanliness": cleanliness,
                 "score": score,
             }
 
-    # Keselarasan Tren Turun (1h & 15m berbaris rapi + EMA50 1h menurun)
     bear_1h = (
         (h_last["close"] < h_last["ema20"] < h_last["ema50"])
         and (h_last["ema50"] < h_prev["ema50"])
@@ -360,8 +372,9 @@ def evaluate_pure_technical_candidate(symbol):
     bear_15m = (
         (prev_close < float(c_last["ema20"]) < float(c_last["ema50"]))
         and (price < float(live_bar["ema20"]))
+        and (price <= prev_close)
         and (c_last["minus_di"] > c_last["plus_di"])
-        and (prev_close < float(c_last["open"]))
+        and (prev_close < prev_open)
     )
 
     if bear_1h and bear_15m and (32.0 <= rsi <= 58.0):
@@ -370,7 +383,7 @@ def evaluate_pure_technical_candidate(symbol):
             return None
         tp_price, tp_dist = calc_technical_tp("SHORT", price, atr, sl_dist, df_15m, df_1h)
         if (tp_dist / price) >= MIN_NET_MOVE_PCT:
-            score = adx + (atr_pct * 450) + min(vol_ratio, 2.5) * 3.0
+            score = adx + (cleanliness * 25.0) + (atr_pct * 400) + (vol_ratio * 3.0)
             return {
                 "symbol": symbol,
                 "direction": "SHORT",
@@ -382,6 +395,7 @@ def evaluate_pure_technical_candidate(symbol):
                 "adx": adx,
                 "rsi": rsi,
                 "vol_ratio": vol_ratio,
+                "cleanliness": cleanliness,
                 "score": score,
             }
 
@@ -502,11 +516,11 @@ def open_position(signal, equity, contracts_info, state):
     save_state(state)
 
     print(
-        f"[SUKSES TEKNIKAL #1] {sym} ({signal['direction']}) | ADX={signal['adx']:.1f} | RSI={signal['rsi']:.1f} | "
+        f"[SUKSES JALUR MULUS #1] {sym} ({signal['direction']}) | ADX={signal['adx']:.1f} | Mulus={signal['cleanliness']*100:.0f}% | "
         f"Qty={qty} | Entry~{signal['price']} | SL={signal['sl']:.{spec['pricePrecision']}f} ({ok_sl}) | TP={signal['tp']:.{spec['pricePrecision']}f} ({ok_tp})"
     )
     send_telegram(
-        f"TEKNIKAL TOP 30: {sym} ({signal['direction']})\nADX: {signal['adx']:.1f} | RSI: {signal['rsi']:.1f}\n"
+        f"JALUR MULUS #1: {sym} ({signal['direction']})\nADX: {signal['adx']:.1f} | Mulus: {signal['cleanliness']*100:.0f}%\n"
         f"Entry: {signal['price']} | SL: {signal['sl']:.{spec['pricePrecision']}f} | TP: {signal['tp']:.{spec['pricePrecision']}f}"
     )
     return True
@@ -553,19 +567,23 @@ def manage_active_position(pos, contracts_info, state):
     atr = float(df.iloc[-2]["atr"])
     prec = contracts_info[sym]["pricePrecision"]
 
-    # Trailing SL Full Teknikal ATR:
-    # Tahap 1 (Profit >= 1.1x ATR): Kunci Break-Even + fee (+0.20%)
-    # Tahap 2 (Profit >= 1.7x ATR): Kawal dinamis 1.3x ATR di belakang harga
+    # Kunci Profit Super Cepat 3 Tahap (Anti Berbalik Rugi):
+    # Tahap 1 (Profit >= 0.55x ATR): Langsung kunci impas + fee (±0.20%)
+    # Tahap 2 (Profit >= 0.95x ATR): Kunci profit bersih ±0.45%
+    # Tahap 3 (Profit >= 1.35x ATR): Kawal dinamis 0.90x ATR di belakang harga
     if direction == "LONG":
         gain = mark_price - entry_price
         target_sl = None
         stage_label = ""
-        if gain >= (1.7 * atr):
-            target_sl = max(entry_price * 1.0025, mark_price - (1.3 * atr))
-            stage_label = "TRAILING ATR"
-        elif gain >= (1.1 * atr):
+        if gain >= (1.35 * atr):
+            target_sl = max(entry_price * 1.0050, mark_price - (0.90 * atr))
+            stage_label = "TAHAP 3 TRAILING KETAT"
+        elif gain >= (0.95 * atr):
+            target_sl = entry_price * 1.0045
+            stage_label = "TAHAP 2 KUNCI PROFIT +0.45%"
+        elif gain >= (0.55 * atr):
             target_sl = entry_price * 1.0020
-            stage_label = "BREAK-EVEN +FEE"
+            stage_label = "TAHAP 1 BEBAS RUGI (+0.20%)"
 
         if target_sl is not None:
             for o in sl_orders:
@@ -579,12 +597,15 @@ def manage_active_position(pos, contracts_info, state):
         gain = entry_price - mark_price
         target_sl = None
         stage_label = ""
-        if gain >= (1.7 * atr):
-            target_sl = min(entry_price * 0.9975, mark_price + (1.3 * atr))
-            stage_label = "TRAILING ATR"
-        elif gain >= (1.1 * atr):
+        if gain >= (1.35 * atr):
+            target_sl = min(entry_price * 0.9950, mark_price + (0.90 * atr))
+            stage_label = "TAHAP 3 TRAILING KETAT"
+        elif gain >= (0.95 * atr):
+            target_sl = entry_price * 0.9955
+            stage_label = "TAHAP 2 KUNCI PROFIT -0.45%"
+        elif gain >= (0.55 * atr):
             target_sl = entry_price * 0.9980
-            stage_label = "BREAK-EVEN +FEE"
+            stage_label = "TAHAP 1 BEBAS RUGI (-0.20%)"
 
         if target_sl is not None:
             for o in sl_orders:
@@ -600,21 +621,21 @@ def manage_active_position(pos, contracts_info, state):
 def write_report(avail, equity, active_count, daily_dd_pct):
     lines = [
         "==========================================",
-        "   LAPORAN BOT FULL TEKNIKAL TOP 30       ",
+        "   LAPORAN BOT TEKNIKAL JALUR MULUS TOP 30",
         "==========================================",
         f"UPDATE TERAKHIR : {now_wib()}",
         f"Saldo Tersedia  : {avail:.4f} USDT",
         f"Ekuitas Saat Ini: {equity:.4f} USDT",
         f"Perubahan Harian: {daily_dd_pct:+.2f}%",
         f"Slot Aktif      : {active_count}/{MAX_SLOTS} (Alokasi {int(RISK_PER_TRADE*100)}%)",
-        f"Radar Pemindai  : Top {MAX_SCAN_CANDIDATES} Kripto (Full Teknikal ala BTC/PEPE)",
+        f"Radar Pemindai  : Top {MAX_SCAN_CANDIDATES} Kripto (Jalur Mulus + Lock 0.55x ATR)",
         "==========================================",
     ]
     with open(REPORT_FILE, "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
 
 def main():
-    print(f"=== BOT FULL TEKNIKAL TOP 30 KRIPTO ({now_wib()}) ===")
+    print(f"=== BOT TEKNIKAL JALUR MULUS TOP 30 KRIPTO ({now_wib()}) ===")
     avail, equity = get_account_balance()
     positions = get_open_positions()
     contracts_info = get_contracts_info()
@@ -647,13 +668,13 @@ def main():
         write_report(avail, equity, 0, daily_change_pct)
         return
 
-    print(f"[SLOT KOSONG] Memindai Top {MAX_SCAN_CANDIDATES} kripto teramai (Full Teknikal ala BTC/PEPE)...")
+    print(f"[SLOT KOSONG] Memindai Top {MAX_SCAN_CANDIDATES} kripto teramai mencari 1 jalur mulus terbaik...")
     symbols = get_top_liquid_symbols(contracts_info)
     btc_danger = is_btc_critical_drop()
 
     best_signal = None
     for sym in symbols:
-        sig = evaluate_pure_technical_candidate(sym)
+        sig = evaluate_smooth_technical_candidate(sym)
         if sig:
             if sym != "BTC-USDT" and sig["direction"] == "LONG" and btc_danger:
                 continue
@@ -663,12 +684,12 @@ def main():
 
     if best_signal:
         print(
-            f"[KANDIDAT TERBAIK #1] {best_signal['symbol']} ({best_signal['direction']}) | "
-            f"ADX={best_signal['adx']:.1f} | RSI={best_signal['rsi']:.1f} | Vol={best_signal['vol_ratio']:.2f}x"
+            f"[JALUR MULUS #1] {best_signal['symbol']} ({best_signal['direction']}) | "
+            f"ADX={best_signal['adx']:.1f} | Mulus={best_signal['cleanliness']*100:.0f}% | RSI={best_signal['rsi']:.1f}"
         )
         open_position(best_signal, equity, contracts_info, state)
     else:
-        print("[HOLD] Belum ada kripto di Top 30 yang memenuhi keselarasan tren teknikal penuh saat ini.")
+        print("[HOLD] Belum ada kripto di Top 30 yang memiliki jalur tren mulus saat ini.")
 
     write_report(avail, equity, len(get_open_positions()), daily_change_pct)
 
