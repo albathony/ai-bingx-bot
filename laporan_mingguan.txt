@@ -1,9 +1,9 @@
 ==========================================
    LAPORAN BOT KOIN BARU <= 7H (TEKNIKAL) 
 ==========================================
-UPDATE TERAKHIR : 2026-12-18 16:36:16 WIB
-Saldo Tersedia  : 35.1568 USDT
-Ekuitas Saat Ini: 35.1568 USDT
+UPDATE TERAKHIR : 2026-12-18 16:40:59 WIB
+Saldo Tersedia  : 29.8809 USDT
+Ekuitas Saat Ini: 34.7561 USDT
 Perubahan Harian: +0.00%
 Slot Aktif      : 1/1 (Alokasi 15% | Max SL 8%)
 Filter Wajib    : Listing <= 7h + Pullback Struktur + 4 Indikator
