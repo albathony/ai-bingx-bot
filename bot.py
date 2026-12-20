@@ -30,12 +30,19 @@ MAX_SCAN_CANDIDATES = 30
 MIN_ATR_PCT = 0.0045
 MAX_EMA_DIST_ATR = 1.8
 
+EXHAUSTION_MIN_UPPER_WICK_RATIO = 0.35
+EXHAUSTION_MIN_C2_BODY_RATIO = 0.55
+EXHAUSTION_MAX_C2_LOWER_WICK_RATIO = 0.22
+EXHAUSTION_MIN_C2_BODY_ATR = 0.45
+EXHAUSTION_PRIORITY_BONUS = 25.0
+
 PROFIT_LOCK_TRIGGER_PCT = 0.012
 SLIPPAGE_BUFFER_PCT = 0.0012
 DEFAULT_TAKER_FEE_RATE = 0.0005
+
 TRAILING_CALLBACK_RATE = 0.035
 TRAILING_TIGHT_CALLBACK_RATE = 0.012
-TRAILING_TIGHT_MIN_PROFIT_PCT = 0.080
+TRAILING_TIGHT_PROFIT_PCT = 0.080
 RSI_OVERBOUGHT_TIGHT = 75.0
 RSI_OVERSOLD_TIGHT = 25.0
 
@@ -280,18 +287,78 @@ def get_1h_compass(sym):
     return None
 
 
-def get_latest_rsi15(sym):
-    df = fetch_klines(sym, "15m", 60)
-    if df is None or len(df) < 20:
+def eval_exhaustion_short(sym, pct24, vol24, df, candle_key):
+    if len(df) < 25:
         return None
-    df = add_ind(df)
-    return float(df.iloc[-1]["rsi"])
+    pk = df.iloc[-4]
+    eng = df.iloc[-3]
+    c2 = df.iloc[-2]
+    lv = df.iloc[-1]
+
+    pr = float(lv["close"])
+    atr = float(c2["atr"])
+    if pr <= 0 or atr <= 0 or (atr / pr) < MIN_ATR_PCT:
+        return None
+
+    pk_o, pk_h, pk_l, pk_c = (
+        float(pk["open"]), float(pk["high"]), float(pk["low"]), float(pk["close"])
+    )
+    pk_rng = pk_h - pk_l
+    if pk_rng <= 0:
+        return None
+    recent_high = float(df.iloc[-24:-1]["high"].max())
+    if pk_h < recent_high * 0.995:
+        return None
+    pk_upper_wick = pk_h - max(pk_o, pk_c)
+    if (pk_upper_wick / pk_rng) < EXHAUSTION_MIN_UPPER_WICK_RATIO:
+        return None
+
+    eng_o, eng_c = float(eng["open"]), float(eng["close"])
+    pk_body_top = max(pk_o, pk_c)
+    pk_body_bot = min(pk_o, pk_c)
+    if not (eng_c < eng_o and eng_o >= pk_body_top and eng_c <= pk_body_bot):
+        return None
+
+    c2_o, c2_h, c2_l, c2_c = (
+        float(c2["open"]), float(c2["high"]), float(c2["low"]), float(c2["close"])
+    )
+    c2_rng = c2_h - c2_l
+    c2_body = c2_o - c2_c
+    c2_lower_wick = c2_c - c2_l
+    if c2_rng <= 0 or c2_c >= c2_o:
+        return None
+    if (c2_body / c2_rng) < EXHAUSTION_MIN_C2_BODY_RATIO:
+        return None
+    if (c2_lower_wick / c2_rng) > EXHAUSTION_MAX_C2_LOWER_WICK_RATIO:
+        return None
+    if c2_body < (EXHAUSTION_MIN_C2_BODY_ATR * atr) or c2_rng > (2.2 * atr):
+        return None
+    if c2_c >= eng_c or pr > c2_c:
+        return None
+
+    sl = max(pk_h + 0.25 * atr, pr * 1.015)
+    if ((sl - pr) / pr) > MAX_SL_DISTANCE_PCT:
+        return None
+
+    liq_bonus = min(math.log10(max(vol24, 1.0)), 8.0) * 3.0
+    sc = EXHAUSTION_PRIORITY_BONUS + float(c2["adx"]) + liq_bonus
+    return {
+        "sym": sym,
+        "setup": "EXHAUSTION-SHORT",
+        "dir": "SHORT",
+        "side": "SELL",
+        "pr": pr,
+        "sl": sl,
+        "pct24": pct24,
+        "vol24": vol24,
+        "adx": float(c2["adx"]),
+        "rsi": float(c2["rsi"]),
+        "candle_key": candle_key,
+        "sc": sc,
+    }
 
 
 def eval_setup(sym, pct24, vol24, state):
-    bias = get_1h_compass(sym)
-    if bias is None:
-        return None, "kompas 1h abu-abu"
     df = fetch_klines(sym, "15m", 96)
     if df is None or len(df) < 40:
         return None, "data 15m kurang"
@@ -300,6 +367,15 @@ def eval_setup(sym, pct24, vol24, state):
     candle_key = str(c1["time"])
     if state.get("last_entry_candle", {}).get(sym) == candle_key:
         return None, "sudah entry di candle 15m ini"
+
+    exh_sig = eval_exhaustion_short(sym, pct24, vol24, df, candle_key)
+    if exh_sig is not None:
+        return exh_sig, "siap EXHAUSTION-SHORT (pintu 1)"
+
+    bias = get_1h_compass(sym)
+    if bias is None:
+        return None, "kompas 1h abu-abu"
+
     pr = float(lv["close"])
     o1, cl1 = float(c1["open"]), float(c1["close"])
     h1, l1 = float(c1["high"]), float(c1["low"])
@@ -347,7 +423,7 @@ def eval_setup(sym, pct24, vol24, state):
                 "side": "SELL", "pr": pr, "sl": sl, "pct24": pct24,
                 "vol24": vol24, "adx": adx, "rsi": rsi,
                 "candle_key": candle_key, "sc": sc,
-            }, "siap SHORT"
+            }, "siap SHORT (pintu 2)"
         return None, f"jarak SL > {int(MAX_SL_DISTANCE_PCT * 100)}%"
     if (
         bias == "LONG"
@@ -371,7 +447,7 @@ def eval_setup(sym, pct24, vol24, state):
                 "side": "BUY", "pr": pr, "sl": sl, "pct24": pct24,
                 "vol24": vol24, "adx": adx, "rsi": rsi,
                 "candle_key": candle_key, "sc": sc,
-            }, "siap LONG"
+            }, "siap LONG (pintu 2)"
         return None, f"jarak SL > {int(MAX_SL_DISTANCE_PCT * 100)}%"
     return None, f"tunggu pullback {bias} dekat EMA20"
 
@@ -412,6 +488,14 @@ def cancel_trailing_orders(sym, orders):
                     {"symbol": sym, "orderId": oid},
                     signed=True,
                 )
+
+
+def get_latest_rsi15(sym):
+    df = fetch_klines(sym, "15m", 40)
+    if df is None or len(df) < 20:
+        return None
+    df = add_ind(df)
+    return float(df.iloc[-2]["rsi"])
 
 
 def open_pos(sig, eq, contracts, state):
@@ -467,8 +551,7 @@ def open_pos(sig, eq, contracts, state):
     )
     state["active_trade"] = {
         "symbol": sym, "direction": sig["dir"], "open_ts": int(time.time()),
-        "profit_locked": False, "locked_price": None,
-        "trailing_tightened": False,
+        "profit_locked": False, "locked_price": None, "trailing_tight": False,
     }
     state.setdefault("last_entry_candle", {})[sym] = sig["candle_key"]
     save_state(state)
@@ -504,8 +587,7 @@ def manage_pos(pos, contracts, state):
     if meta.get("symbol") != sym:
         meta = {
             "symbol": sym, "direction": d, "open_ts": int(time.time()),
-            "profit_locked": False, "locked_price": None,
-            "trailing_tightened": False,
+            "profit_locked": False, "locked_price": None, "trailing_tight": False,
         }
         state["active_trade"] = meta
         save_state(state)
@@ -543,9 +625,9 @@ def manage_pos(pos, contracts, state):
             )
             print(msg.replace("\n", " | "))
             send_tg(msg)
-            orders = get_orders(sym)
+            return
 
-    if not meta.get("trailing_tightened") and mv >= TRAILING_TIGHT_MIN_PROFIT_PCT:
+    if not meta.get("trailing_tight") and mv >= TRAILING_TIGHT_PROFIT_PCT:
         rsi15 = get_latest_rsi15(sym)
         is_exhausted = (
             rsi15 is not None
@@ -566,13 +648,13 @@ def manage_pos(pos, contracts, state):
                 d,
             )
             if res.get("code") == 0:
-                meta["trailing_tightened"] = True
+                meta["trailing_tight"] = True
                 state["active_trade"] = meta
                 save_state(state)
                 msg = (
-                    f"TRAILING RAPAT: {sym} ({d})\n"
-                    f"Profit: +{mv * 100:.2f}% | RSI15: {rsi15:.1f}\n"
-                    f"Callback dirapatkan ke {TRAILING_TIGHT_CALLBACK_RATE * 100:.1f}%"
+                    f"TRAILING DIRAPATKAN: {sym} ({d})\n"
+                    f"Profit: {mv * 100:+.2f}% | RSI15: {rsi15:.1f}\n"
+                    f"Callback: {TRAILING_TIGHT_CALLBACK_RATE * 100:.1f}%"
                 )
                 print(msg.replace("\n", " | "))
                 send_tg(msg)
@@ -588,14 +670,14 @@ def write_rep(av, eq, cnt, dd, radar):
     with open(REPORT_FILE, "w", encoding="utf-8") as f:
         f.write(
             "==========================================\n"
-            "  LAPORAN BOT PERAIH ALTCOIN (1H + 15M)   \n"
+            "  LAPORAN BOT HYBRID PERAIH (1H + 15M)    \n"
             "==========================================\n"
             f"UPDATE TERAKHIR : {now_wib()}\n"
             f"Saldo Tersedia  : {av:.4f} USDT\n"
             f"Ekuitas Saat Ini: {eq:.4f} USDT\n"
             f"Perubahan Harian: {dd:+.2f}%\n"
             f"Slot Aktif      : {cnt}/{MAX_SLOTS} (Margin {int(RISK_PER_TRADE * 100)}% x {DEFAULT_LEVERAGE}x | Max SL {int(MAX_SL_DISTANCE_PCT * 100)}%)\n"
-            f"Kunci Profit    : +{PROFIT_LOCK_TRIGGER_PCT * 100:.1f}% -> Fee API + {SLIPPAGE_BUFFER_PCT * 100:.2f}% | Trailing {TRAILING_CALLBACK_RATE * 100:.1f}% (rapat {TRAILING_TIGHT_CALLBACK_RATE * 100:.1f}% saat >=+{TRAILING_TIGHT_MIN_PROFIT_PCT * 100:.0f}% & RSI jenuh)\n"
+            f"Kunci Profit    : +{PROFIT_LOCK_TRIGGER_PCT * 100:.1f}% -> Fee API + {SLIPPAGE_BUFFER_PCT * 100:.2f}% | Trailing {TRAILING_CALLBACK_RATE * 100:.1f}% -> {TRAILING_TIGHT_CALLBACK_RATE * 100:.1f}%\n"
             "3 Kandidat Teratas:\n"
             f"{radar_lines}\n"
             "==========================================\n"
@@ -603,7 +685,7 @@ def write_rep(av, eq, cnt, dd, radar):
 
 
 def main():
-    print(f"=== BOT PERAIH ALTCOIN ({now_wib()}) ===")
+    print(f"=== BOT HYBRID PERAIH ({now_wib()}) ===")
     av, eq = get_balance()
     pos = get_positions()
     contracts = get_contracts()
