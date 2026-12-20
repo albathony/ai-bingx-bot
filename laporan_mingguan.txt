@@ -1,14 +1,14 @@
 ==========================================
   LAPORAN BOT HYBRID PERAIH (1H + 15M)    
 ==========================================
-UPDATE TERAKHIR : 2026-12-21 05:41:08 WIB
+UPDATE TERAKHIR : 2026-12-21 05:46:02 WIB
 Saldo Tersedia  : 18.9684 USDT
 Ekuitas Saat Ini: 18.9684 USDT
 Perubahan Harian: +0.00%
 Slot Aktif      : 0/1 (Margin 15% x 4x | Max SL 5%)
 Kunci Profit    : +1.2% -> Fee API + 0.12% | Trailing 3.5% -> 1.2%
 3 Kandidat Teratas:
-- ETCHY-USDT (+126.35%, vol 694K): candle pemicu 15m belum rapi
-- SKYAI-USDT (+48.54%, vol 13055K): ADX 15m lemah (16.2)
-- ALM-USDT (+37.19%, vol 670K): candle pemicu 15m belum rapi
+- ETCHY-USDT (+110.74%, vol 694K): candle pemicu 15m belum rapi
+- SKYAI-USDT (+48.29%, vol 13054K): ADX 15m lemah (16.0)
+- ALM-USDT (+36.18%, vol 670K): data 15m kurang
 ==========================================
