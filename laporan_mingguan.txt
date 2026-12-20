@@ -1,14 +1,14 @@
 ==========================================
-  LAPORAN BOT PERAIH ALTCOIN (1H + 15M)   
+  LAPORAN BOT HYBRID PERAIH (1H + 15M)    
 ==========================================
-UPDATE TERAKHIR : 2026-12-20 19:31:23 WIB
+UPDATE TERAKHIR : 2026-12-20 19:36:04 WIB
 Saldo Tersedia  : 29.0218 USDT
 Ekuitas Saat Ini: 29.0218 USDT
 Perubahan Harian: +0.00%
 Slot Aktif      : 0/1 (Margin 15% x 4x | Max SL 5%)
-Kunci Profit    : +1.2% -> Fee API + 0.12% | Trailing 3.5% (rapat 1.2% saat >=+8% & RSI jenuh)
+Kunci Profit    : +1.2% -> Fee API + 0.12% | Trailing 3.5% -> 1.2%
 3 Kandidat Teratas:
-- ETCHY-USDT (+79.67%, vol 558K): data 15m kurang
-- SKYAI-USDT (+52.92%, vol 7846K): harga terlalu jauh dari EMA20
-- NAIWA-USDT (+37.43%, vol 510K): harga terlalu jauh dari EMA20
+- ETCHY-USDT (+80.77%, vol 561K): candle pemicu 15m belum rapi
+- SKYAI-USDT (+54.88%, vol 7891K): harga terlalu jauh dari EMA20
+- NAIWA-USDT (+35.27%, vol 511K): harga terlalu jauh dari EMA20
 ==========================================
