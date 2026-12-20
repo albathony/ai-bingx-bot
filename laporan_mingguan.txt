@@ -1,14 +1,14 @@
 ==========================================
   LAPORAN BOT PERAIH ALTCOIN (1H + 15M)   
 ==========================================
-UPDATE TERAKHIR : 2026-12-20 13:01:07 WIB
+UPDATE TERAKHIR : 2026-12-20 13:05:53 WIB
 Saldo Tersedia  : 28.9896 USDT
 Ekuitas Saat Ini: 28.9896 USDT
 Perubahan Harian: +0.00%
 Slot Aktif      : 0/1 (Margin 15% x 4x | Max SL 5%)
 Kunci Profit    : +1.2% -> Fee API + 0.12% | Trailing 3.5%
 3 Kandidat Teratas:
-- ETCHY-USDT (+33.28%, vol 467K): tunggu pullback LONG dekat EMA20
-- RESOLV-USDT (+27.81%, vol 671K): harga terlalu jauh dari EMA20
-- APR-USDT (+15.97%, vol 690K): harga terlalu jauh dari EMA20
+- ETCHY-USDT (+37.44%, vol 466K): tunggu pullback LONG dekat EMA20
+- RESOLV-USDT (+28.13%, vol 684K): harga terlalu jauh dari EMA20
+- APR-USDT (+16.88%, vol 693K): harga terlalu jauh dari EMA20
 ==========================================
