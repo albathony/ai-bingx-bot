@@ -26,7 +26,7 @@ DAILY_DRAWDOWN_LIMIT = 0.15
 
 MIN_24H_VOLUME_USDT = 300_000.0
 MIN_24H_GAIN_PCT = 4.0
-MAX_SCAN_CANDIDATES = 25
+MAX_SCAN_CANDIDATES = 30
 MIN_ATR_PCT = 0.0045
 MAX_EMA_DIST_ATR = 1.8
 
@@ -34,6 +34,10 @@ PROFIT_LOCK_TRIGGER_PCT = 0.012
 SLIPPAGE_BUFFER_PCT = 0.0012
 DEFAULT_TAKER_FEE_RATE = 0.0005
 TRAILING_CALLBACK_RATE = 0.035
+TRAILING_TIGHT_CALLBACK_RATE = 0.012
+TRAILING_TIGHT_MIN_PROFIT_PCT = 0.080
+RSI_OVERBOUGHT_TIGHT = 75.0
+RSI_OVERSOLD_TIGHT = 25.0
 
 WIB = timezone(timedelta(hours=7))
 NON_CRYPTO = {
@@ -276,6 +280,14 @@ def get_1h_compass(sym):
     return None
 
 
+def get_latest_rsi15(sym):
+    df = fetch_klines(sym, "15m", 60)
+    if df is None or len(df) < 20:
+        return None
+    df = add_ind(df)
+    return float(df.iloc[-1]["rsi"])
+
+
 def eval_setup(sym, pct24, vol24, state):
     bias = get_1h_compass(sym)
     if bias is None:
@@ -389,6 +401,19 @@ def cancel_sl_orders(sym, orders):
                 )
 
 
+def cancel_trailing_orders(sym, orders):
+    for o in orders:
+        if "TRAILING" in o.get("type", ""):
+            oid = o.get("orderId")
+            if oid is not None:
+                bx_req(
+                    "DELETE",
+                    "/openApi/swap/v2/trade/order",
+                    {"symbol": sym, "orderId": oid},
+                    signed=True,
+                )
+
+
 def open_pos(sig, eq, contracts, state):
     sym = sig["sym"]
     sp = contracts[sym]
@@ -443,6 +468,7 @@ def open_pos(sig, eq, contracts, state):
     state["active_trade"] = {
         "symbol": sym, "direction": sig["dir"], "open_ts": int(time.time()),
         "profit_locked": False, "locked_price": None,
+        "trailing_tightened": False,
     }
     state.setdefault("last_entry_candle", {})[sym] = sig["candle_key"]
     save_state(state)
@@ -479,10 +505,14 @@ def manage_pos(pos, contracts, state):
         meta = {
             "symbol": sym, "direction": d, "open_ts": int(time.time()),
             "profit_locked": False, "locked_price": None,
+            "trailing_tightened": False,
         }
         state["active_trade"] = meta
         save_state(state)
     mv = ((mp - ep) / ep) if d == "LONG" else ((ep - mp) / ep)
+    pp = contracts.get(sym, {}).get("pp", 4)
+    cs = "SELL" if d == "LONG" else "BUY"
+
     if not meta.get("profit_locked") and mv >= PROFIT_LOCK_TRIGGER_PCT:
         fee_rate = get_taker_fee_rate(sym)
         funding_ratio = get_funding_paid_ratio(
@@ -492,8 +522,6 @@ def manage_pos(pos, contracts, state):
         lock_price = (
             ep * (1.0 + net_offset) if d == "LONG" else ep * (1.0 - net_offset)
         )
-        pp = contracts.get(sym, {}).get("pp", 4)
-        cs = "SELL" if d == "LONG" else "BUY"
         cancel_sl_orders(sym, orders)
         res = send_ord(
             {
@@ -515,7 +543,41 @@ def manage_pos(pos, contracts, state):
             )
             print(msg.replace("\n", " | "))
             send_tg(msg)
-            return
+            orders = get_orders(sym)
+
+    if not meta.get("trailing_tightened") and mv >= TRAILING_TIGHT_MIN_PROFIT_PCT:
+        rsi15 = get_latest_rsi15(sym)
+        is_exhausted = (
+            rsi15 is not None
+            and (
+                (d == "LONG" and rsi15 >= RSI_OVERBOUGHT_TIGHT)
+                or (d == "SHORT" and rsi15 <= RSI_OVERSOLD_TIGHT)
+            )
+        )
+        if is_exhausted:
+            cancel_trailing_orders(sym, orders)
+            res = send_ord(
+                {
+                    "symbol": sym, "side": cs, "type": "TRAILING_STOP_MARKET",
+                    "activationPrice": f"{mp:.{pp}f}",
+                    "priceRate": TRAILING_TIGHT_CALLBACK_RATE,
+                    "quantity": amt, "workingType": "MARK_PRICE",
+                },
+                d,
+            )
+            if res.get("code") == 0:
+                meta["trailing_tightened"] = True
+                state["active_trade"] = meta
+                save_state(state)
+                msg = (
+                    f"TRAILING RAPAT: {sym} ({d})\n"
+                    f"Profit: +{mv * 100:.2f}% | RSI15: {rsi15:.1f}\n"
+                    f"Callback dirapatkan ke {TRAILING_TIGHT_CALLBACK_RATE * 100:.1f}%"
+                )
+                print(msg.replace("\n", " | "))
+                send_tg(msg)
+                return
+
     print(f"[KAWAL] {sym} ({d}) Entry={ep} | Mark={mp} ({mv * 100:+.2f}%)")
 
 
@@ -533,7 +595,7 @@ def write_rep(av, eq, cnt, dd, radar):
             f"Ekuitas Saat Ini: {eq:.4f} USDT\n"
             f"Perubahan Harian: {dd:+.2f}%\n"
             f"Slot Aktif      : {cnt}/{MAX_SLOTS} (Margin {int(RISK_PER_TRADE * 100)}% x {DEFAULT_LEVERAGE}x | Max SL {int(MAX_SL_DISTANCE_PCT * 100)}%)\n"
-            f"Kunci Profit    : +{PROFIT_LOCK_TRIGGER_PCT * 100:.1f}% -> Fee API + {SLIPPAGE_BUFFER_PCT * 100:.2f}% | Trailing {TRAILING_CALLBACK_RATE * 100:.1f}%\n"
+            f"Kunci Profit    : +{PROFIT_LOCK_TRIGGER_PCT * 100:.1f}% -> Fee API + {SLIPPAGE_BUFFER_PCT * 100:.2f}% | Trailing {TRAILING_CALLBACK_RATE * 100:.1f}% (rapat {TRAILING_TIGHT_CALLBACK_RATE * 100:.1f}% saat >=+{TRAILING_TIGHT_MIN_PROFIT_PCT * 100:.0f}% & RSI jenuh)\n"
             "3 Kandidat Teratas:\n"
             f"{radar_lines}\n"
             "==========================================\n"
@@ -559,9 +621,7 @@ def main():
         for p in pos:
             manage_pos(p, contracts, state)
         active_syms = ", ".join(str(p.get("symbol", "")) for p in pos)
-        write_rep(
-            av, eq, len(pos), dd, [f"- Sedang mengawal posisi aktif: {active_syms}"]
-        )
+        write_rep(av, eq, len(pos), dd, [f"- Sedang mengawal posisi aktif: {active_syms}"])
         return
     prev = state.pop("active_trade", None)
     if prev and prev.get("symbol"):
