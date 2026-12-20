@@ -1,9 +1,9 @@
 ==========================================
   LAPORAN BOT PERAIH ALTCOIN (1H + 15M)   
 ==========================================
-UPDATE TERAKHIR : 2026-12-20 16:30:59 WIB
+UPDATE TERAKHIR : 2026-12-20 16:35:53 WIB
 Saldo Tersedia  : 23.2037 USDT
-Ekuitas Saat Ini: 28.9295 USDT
+Ekuitas Saat Ini: 28.6739 USDT
 Perubahan Harian: +0.00%
 Slot Aktif      : 1/1 (Margin 15% x 4x | Max SL 5%)
 Kunci Profit    : +1.2% -> Fee API + 0.12% | Trailing 3.5%
