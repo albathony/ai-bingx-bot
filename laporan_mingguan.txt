@@ -1,14 +1,14 @@
 ==========================================
   LAPORAN BOT PERAIH ALTCOIN (1H + 15M)   
 ==========================================
-UPDATE TERAKHIR : 2026-12-20 17:31:03 WIB
+UPDATE TERAKHIR : 2026-12-20 17:36:01 WIB
 Saldo Tersedia  : 28.9659 USDT
 Ekuitas Saat Ini: 28.9659 USDT
 Perubahan Harian: +0.00%
 Slot Aktif      : 0/1 (Margin 15% x 4x | Max SL 5%)
 Kunci Profit    : +1.2% -> Fee API + 0.12% | Trailing 3.5%
 3 Kandidat Teratas:
-- ETCHY-USDT (+50.19%, vol 523K): candle pemicu 15m belum rapi
-- SKYAI-USDT (+35.14%, vol 5757K): harga terlalu jauh dari EMA20
-- CYS-USDT (+32.58%, vol 1819K): candle pemicu 15m belum rapi
+- ETCHY-USDT (+47.58%, vol 525K): candle pemicu 15m belum rapi
+- SKYAI-USDT (+35.57%, vol 5844K): harga terlalu jauh dari EMA20
+- CYS-USDT (+32.28%, vol 1846K): kompas 1h abu-abu
 ==========================================
