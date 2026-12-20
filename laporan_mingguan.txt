@@ -1,10 +1,14 @@
 ==========================================
-   LAPORAN BOT KOIN BARU <= 7H (TEKNIKAL) 
+  LAPORAN BOT PERAIH ALTCOIN (1H + 15M)   
 ==========================================
-UPDATE TERAKHIR : 2026-12-20 10:01:19 WIB
+UPDATE TERAKHIR : 2026-12-20 10:05:56 WIB
 Saldo Tersedia  : 28.9896 USDT
 Ekuitas Saat Ini: 28.9896 USDT
 Perubahan Harian: +0.00%
-Slot Aktif      : 0/1 (Alokasi 15% | Max SL 8%)
-Filter Wajib    : Listing <= 7h + Pullback Struktur + 4 Indikator
+Slot Aktif      : 0/1 (Margin 15% x 4x | Max SL 5%)
+Kunci Profit    : +1.2% -> Fee API + 0.12% | Trailing 3.5%
+3 Kandidat Teratas:
+- ETCHY-USDT (+43.32%, vol 449K): harga terlalu jauh dari EMA20
+- SKYAI-USDT (+39.82%, vol 4403K): kompas 1h abu-abu
+- NAIWA-USDT (+30.64%, vol 445K): ADX 15m lemah (10.9)
 ==========================================
