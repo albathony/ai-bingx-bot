@@ -1,14 +1,14 @@
 ==========================================
   LAPORAN BOT PERAIH ALTCOIN (1H + 15M)   
 ==========================================
-UPDATE TERAKHIR : 2026-12-20 13:50:53 WIB
+UPDATE TERAKHIR : 2026-12-20 13:55:52 WIB
 Saldo Tersedia  : 28.9896 USDT
 Ekuitas Saat Ini: 28.9896 USDT
 Perubahan Harian: +0.00%
 Slot Aktif      : 0/1 (Margin 15% x 4x | Max SL 5%)
 Kunci Profit    : +1.2% -> Fee API + 0.12% | Trailing 3.5%
 3 Kandidat Teratas:
-- ETCHY-USDT (+41.08%, vol 466K): candle pemicu 15m belum rapi
-- RESOLV-USDT (+28.53%, vol 864K): candle pemicu 15m belum rapi
-- BIRB-USDT (+16.46%, vol 1515K): ADX 15m lemah (16.9)
+- ETCHY-USDT (+42.13%, vol 468K): candle pemicu 15m belum rapi
+- RESOLV-USDT (+30.36%, vol 872K): candle pemicu 15m belum rapi
+- NAIWA-USDT (+19.83%, vol 497K): kompas 1h abu-abu
 ==========================================
