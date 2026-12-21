@@ -1,14 +1,14 @@
 ==========================================
   LAPORAN BOT HYBRID PERAIH (1H + 15M)    
 ==========================================
-UPDATE TERAKHIR : 2026-12-21 13:51:11 WIB
+UPDATE TERAKHIR : 2026-12-21 13:56:03 WIB
 Saldo Tersedia  : 16.7286 USDT
 Ekuitas Saat Ini: 16.7286 USDT
 Perubahan Harian: +0.00%
 Slot Aktif      : 0/1 (Margin 15% x 4x | Max SL 5%)
 Kunci Profit    : +1.2% -> Fee API + 0.12% | Trailing 3.5% -> 1.2%
 3 Kandidat Teratas:
-- ALM-USDT (+44.50%, vol 689K): ADX 15m lemah (15.0)
-- TWO-USDT (+39.67%, vol 451K): tunggu pullback LONG dekat EMA20
-- FRAX-USDT (+34.39%, vol 1775K): harga terlalu jauh dari EMA20
+- ALM-USDT (+42.58%, vol 690K): ADX 15m lemah (15.0)
+- TWO-USDT (+42.22%, vol 452K): tunggu pullback LONG dekat EMA20
+- FRAX-USDT (+39.80%, vol 1829K): harga terlalu jauh dari EMA20
 ==========================================
