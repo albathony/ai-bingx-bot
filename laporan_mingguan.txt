@@ -1,14 +1,12 @@
 ==========================================
   LAPORAN BOT HYBRID PERAIH (1H + 15M)    
 ==========================================
-UPDATE TERAKHIR : 2026-12-21 22:11:03 WIB
-Saldo Tersedia  : 13.3701 USDT
-Ekuitas Saat Ini: 13.3701 USDT
+UPDATE TERAKHIR : 2026-12-21 22:16:03 WIB
+Saldo Tersedia  : 8.2935 USDT
+Ekuitas Saat Ini: 13.1312 USDT
 Perubahan Harian: +0.00%
-Slot Aktif      : 0/1 (Margin 15% x 4x | Max SL 5%)
+Slot Aktif      : 1/1 (Margin 15% x 4x | Max SL 5%)
 Kunci Profit    : +1.2% -> Fee API + 0.12% | Trailing 3.5% -> 1.2%
 3 Kandidat Teratas:
-- HOME-USDT (+136.33%, vol 14265K): harga terlalu jauh dari EMA20
-- ICEBERG-USDT (+32.91%, vol 693K): kompas 1h abu-abu
-- NCSKASTS2USD-USDT (+24.88%, vol 551K): data 15m kurang
+- Sedang mengawal posisi aktif: HOME-USDT
 ==========================================
