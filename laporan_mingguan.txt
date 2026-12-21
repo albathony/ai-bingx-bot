@@ -1,14 +1,12 @@
 ==========================================
   LAPORAN BOT HYBRID PERAIH (1H + 15M)    
 ==========================================
-UPDATE TERAKHIR : 2026-12-22 01:06:04 WIB
-Saldo Tersedia  : 12.4529 USDT
-Ekuitas Saat Ini: 12.4529 USDT
+UPDATE TERAKHIR : 2026-12-22 01:10:53 WIB
+Saldo Tersedia  : 7.3570 USDT
+Ekuitas Saat Ini: 12.4107 USDT
 Perubahan Harian: +0.00%
-Slot Aktif      : 0/1 (Margin 15% x 4x | Max SL 5%)
+Slot Aktif      : 1/1 (Margin 15% x 4x | Max SL 5%)
 Kunci Profit    : +1.2% -> Fee API + 0.12% | Trailing 3.5% -> 1.2%
 3 Kandidat Teratas:
-- HOME-USDT (+147.05%, vol 19802K): candle pemicu 15m belum rapi
-- ICEBERG-USDT (+63.41%, vol 707K): kompas 1h abu-abu
-- GWEI-USDT (+19.85%, vol 1091K): candle pemicu 15m belum rapi
+- Sedang mengawal posisi aktif: ICNT-USDT
 ==========================================
