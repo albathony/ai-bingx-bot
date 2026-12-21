@@ -1,9 +1,9 @@
 ==========================================
   LAPORAN BOT HYBRID PERAIH (1H + 15M)    
 ==========================================
-UPDATE TERAKHIR : 2026-12-21 09:45:49 WIB
+UPDATE TERAKHIR : 2026-12-21 09:50:50 WIB
 Saldo Tersedia  : 8.5654 USDT
-Ekuitas Saat Ini: 17.7039 USDT
+Ekuitas Saat Ini: 18.0375 USDT
 Perubahan Harian: +0.00%
 Slot Aktif      : 2/1 (Margin 15% x 4x | Max SL 5%)
 Kunci Profit    : +1.2% -> Fee API + 0.12% | Trailing 3.5% -> 1.2%
