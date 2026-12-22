@@ -547,36 +547,24 @@ def manage_pos(pos, contracts, state):
 
 def write_rep(av, eq, cnt, dd, radar):
     radar_lines = (
-        "
-".join(radar[:3]) if radar else "- Belum ada kandidat volume > 1M yang lolos"
+        "\n".join(radar[:3]) if radar else "- Belum ada kandidat volume > 1M yang lolos"
     )
+    lines = [
+        "==========================================",
+        "   LAPORAN BOT SCALPING 5M (>1M VOL)      ",
+        "==========================================",
+        f"UPDATE TERAKHIR : {now_wib()}",
+        f"Saldo Tersedia  : {av:.4f} USDT",
+        f"Ekuitas Saat Ini: {eq:.4f} USDT",
+        f"Perubahan Harian: {dd:+.2f}%",
+        f"Slot Aktif      : {cnt}/{MAX_SLOTS} (Alokasi {int(RISK_PER_TRADE * 100)}% x {DEFAULT_LEVERAGE}x)",
+        f"Target Scalp    : TP +{SCALP_TP_NET_PCT * 100:.1f}% (+Fee) | SL -{SCALP_SL_NET_PCT * 100:.1f}%",
+        "3 Kandidat Teratas:",
+        radar_lines,
+        "==========================================",
+    ]
     with open(REPORT_FILE, "w", encoding="utf-8") as f:
-        f.write(
-            "==========================================
-"
-            "   LAPORAN BOT SCALPING 5M (>1M VOL)      
-"
-            "==========================================
-"
-            f"UPDATE TERAKHIR : {now_wib()}
-"
-            f"Saldo Tersedia  : {av:.4f} USDT
-"
-            f"Ekuitas Saat Ini: {eq:.4f} USDT
-"
-            f"Perubahan Harian: {dd:+.2f}%
-"
-            f"Slot Aktif      : {cnt}/{MAX_SLOTS} (Alokasi {int(RISK_PER_TRADE * 100)}% x {DEFAULT_LEVERAGE}x)
-"
-            f"Target Scalp    : TP +{SCALP_TP_NET_PCT * 100:.1f}% (+Fee) | SL -{SCALP_SL_NET_PCT * 100:.1f}%
-"
-            "3 Kandidat Teratas:
-"
-            f"{radar_lines}
-"
-            "==========================================
-"
-        )
+        f.write("\n".join(lines) + "\n")
 
 
 def main():
