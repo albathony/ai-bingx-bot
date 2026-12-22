@@ -18,8 +18,8 @@ REPORT_FILE = "laporan_mingguan.txt"
 
 MAX_SLOTS = 1
 MAX_MARGIN_CAP = 0.95           # Maksimal 95% saldo (5% buffer wajib untuk fee & slippage)
-RISK_BUDGET_PCT = 0.04          # Target maksimal rugi per trade = 4% dari saldo
-DEFAULT_LEVERAGE = 3            # Leverage 3x agar tahan ayunan candle koin liar
+RISK_BUDGET_PCT = 0.045         # Target maksimal rugi per trade = 4.5% dari saldo
+DEFAULT_LEVERAGE = 3            # Leverage 3x agar tahan ayunan candle 15m koin liar
 DAILY_DRAWDOWN_LIMIT = 0.25
 
 # Syarat Likuiditas & Saringan Awal Pasar
@@ -28,19 +28,20 @@ MIN_24H_CHANGE_PCT = 5.0
 MAX_SCAN_CANDIDATES = 15
 
 # ==============================================================================
-# DETEKTOR KEAKTIFAN REAL-TIME (15 - 30 MENIT TERAKHIR) VS KOIN DIAM/LAMBAT
+# DETEKTOR KEAKTIFAN REAL-TIME TIMEFRAME 15 MENIT (15m)
 # ==============================================================================
-MIN_RECENT_30M_SWING = 0.0055    # Rata-rata panjang candle High-Low 30m terakhir >= 0.55%
-MIN_LAST_3_CANDLE_SWING = 0.0045 # Rata-rata 3 candle terakhir (15m) >= 0.45% (tolak koin baru diam)
-MIN_RECENT_3H_MOVE = 0.045       # Dalam 3 jam terakhir minimal ada pergerakan ekstrem >= 4.5%
-MIN_ENERGY_RETENTION = 0.58      # Kecepatan ayunan 30m terakhir minimal 58% dari puncak 3 jam
-MIN_LIVE_VOL_RATIO = 0.65        # Volume 30m terakhir minimal 65% dari rata-rata normalnya
-MAX_CONSECUTIVE_SL = 2           # Lepas kunci jika terkena 2x SL beruntun di koin yang sama
-MIN_ADX_TREND = 20.0             # Minimal ADX khusus untuk Mode Lanjutan Tren Satu Arah
+TIMEFRAME = "15m"
+MIN_LAST_15M_SWING = 0.0080     # Lebar 1 candle 15m terakhir >= 0.80% (tolak koin baru diam)
+MIN_RECENT_1H_SWING = 0.0095    # Rata-rata lebar 4 candle 15m (1 jam terakhir) >= 0.95%
+MIN_RECENT_6H_MOVE = 0.055      # Dalam 6 jam terakhir (24 candle 15m) minimal gerak >= 5.5%
+MIN_ENERGY_RETENTION = 0.55     # Kecepatan 1 jam terakhir minimal 55% dari puncak 6 jam
+MIN_LIVE_VOL_RATIO = 0.65       # Volume 1 jam terakhir minimal 65% dari rata-rata normalnya
+MAX_CONSECUTIVE_SL = 2          # Lepas kunci jika terkena 2x SL beruntun di koin yang sama
+MIN_ADX_TREND = 20.0            # Minimal ADX khusus untuk Mode Lanjutan Tren Satu Arah
 
-# Batas Keamanan SL & Trailing Adaptif
-MIN_SL_PCT = 0.012               # Minimal jarak SL 1.2%
-MAX_SL_PCT = 0.038               # Maksimal jarak SL 3.8%
+# Batas Keamanan SL & Trailing Adaptif (Timeframe 15m)
+MIN_SL_PCT = 0.015              # Minimal jarak SL 1.5%
+MAX_SL_PCT = 0.042              # Maksimal jarak SL 4.2%
 SLIPPAGE_BUFFER_PCT = 0.0015
 DEFAULT_TAKER_FEE_RATE = 0.0005
 
@@ -209,7 +210,7 @@ def get_contracts():
     return info
 
 
-def fetch_klines(sym, interval, limit=80):
+def fetch_klines(sym, interval, limit=100):
     res = bx_req(
         "GET",
         "/openApi/swap/v3/quote/klines",
@@ -228,7 +229,7 @@ def add_ind(df):
     df["e9"] = c.ewm(span=9, adjust=False).mean()
     df["e21"] = c.ewm(span=21, adjust=False).mean()
     df["e50"] = c.ewm(span=50, adjust=False).mean()
-    df["vma"] = df["volume"].rolling(24, min_periods=5).mean()
+    df["vma"] = df["volume"].rolling(20, min_periods=5).mean()
 
     d = c.diff()
     g = d.clip(lower=0).ewm(alpha=1 / 14, adjust=False).mean()
@@ -254,7 +255,7 @@ def add_ind(df):
 
 
 def candle_fingerprint(row):
-    """Menerjemahkan 1 candle 5m menjadi sidik jari fisik"""
+    """Menerjemahkan 1 candle 15m menjadi sidik jari fisik"""
     op, hi, lo, cl = float(row["open"]), float(row["high"]), float(row["low"]), float(row["close"])
     vol = float(row["volume"])
     vma = float(row["vma"]) if not pd.isna(row["vma"]) and float(row["vma"]) > 0 else vol
@@ -267,86 +268,99 @@ def candle_fingerprint(row):
     lo_r = (min(op, cl) - lo) / rng
     vol_r = vol / vma if vma > 0 else 1.0
 
-    if up_r >= 0.48 and body_r < 0.38:
+    if up_r >= 0.45 and body_r < 0.40:
         return "EA"  # Ekor atas panjang (penolakan pucuk)
-    if lo_r >= 0.48 and body_r < 0.38:
+    if lo_r >= 0.45 and body_r < 0.40:
         return "EB"  # Ekor bawah panjang (pantulan dasar)
     if body_r < 0.25:
         return "D"   # Doji / badan tipis ragu-ragu
     if cl > op:
-        return "H+" if (body_r >= 0.55 and vol_r >= 1.15) else "H"
-    return "M+" if (body_r >= 0.55 and vol_r >= 1.15) else "M"
+        return "H+" if (body_r >= 0.52 and vol_r >= 1.10) else "H"
+    return "M+" if (body_r >= 0.52 and vol_r >= 1.10) else "M"
 
 
-def match_historical_candle_pattern(win_df, sl_long_pct, sl_short_pct):
+def learn_single_candle_history(win_18h, sl_long_pct, sl_short_pct):
     """
-    Mempelajari jejak 3-candle yang terbukti berhasil dalam 1-2 jam terakhir (24 candle 5m):
-    - Mencari apakah susunan 3 candle terakhir pernah muncul sebelumnya di koin ini
-    - Mengecek hasil nyata 1-3 candle setelah jejak itu muncul (naik bersih vs turun bersih)
+    Cukup 1 candle 15m pemicu terakhir (c_close), dicocokkan langsung dengan
+    jejak 18 jam terakhir (72 candle 15m) pada koin ini:
+    - Tidak perlu menunggu 2 atau 3 candle selesai berurutan
+    - Mengecek apakah tiap kali candle tipe ini muncul, 1-2 candle 15m berikutnya
+      terbukti bergerak bersih > 1.2% tanpa menyentuh SL
     """
-    n = len(win_df)
-    if n < 12:
-        return None, None, "data jejak pola kurang"
+    n = len(win_18h)
+    if n < 20:
+        return None, "D", "data riwayat 15m kurang"
 
-    prints = [candle_fingerprint(win_df.iloc[i]) for i in range(n)]
-    current_sig = tuple(prints[-3:])
+    prints = [candle_fingerprint(win_18h.iloc[i]) for i in range(n)]
+    trigger_fp = prints[-1]
 
-    # Jangan masuk jika candle pemicu terakhir cuma Doji ragu-ragu
-    if current_sig[-1] == "D":
-        return None, current_sig, f"pola {list(current_sig)} berakhir Doji"
+    if trigger_fp == "D":
+        return None, trigger_fp, "candle 15m terakhir Doji tipis (tunggu candle kuat)"
 
-    # Pindai jejak 1-2 jam terakhir (indeks 0 sampai n-6 agar punya 3 candle ke depan untuk diukur)
     long_wins = 0
     short_wins = 0
     total_matches = 0
-    avg_move_long = []
-    avg_move_short = []
+    best_up_list = []
+    best_dn_list = []
 
-    for i in range(2, n - 5):
-        past_sig = (prints[i - 2], prints[i - 1], prints[i])
-        if past_sig != current_sig:
+    for i in range(0, n - 3):
+        if prints[i] != trigger_fp:
             continue
 
         total_matches += 1
-        entry_ref = float(win_df.iloc[i]["close"])
+        entry_ref = float(win_18h.iloc[i]["close"])
         if entry_ref <= 0:
             continue
 
-        future_slice = win_df.iloc[i + 1 : i + 4]
+        # Ukur pergerakan 1-2 candle 15m (15-30 menit) setelah candle pemicu
+        future_slice = win_18h.iloc[i + 1 : i + 3]
         max_up = (float(future_slice["high"].max()) - entry_ref) / entry_ref
         max_dn = (entry_ref - float(future_slice["low"].min())) / entry_ref
         end_ret = (float(future_slice.iloc[-1]["close"]) - entry_ref) / entry_ref
 
-        # Terbukti jejak LONG: lari naik > 1.0% dan tidak menyentuh SL sebelum naik
-        if max_up >= 0.010 and max_dn < sl_long_pct and end_ret > 0.004:
+        if max_up >= 0.012 and max_dn < sl_long_pct and end_ret > 0.005:
             long_wins += 1
-            avg_move_long.append(max_up)
+            best_up_list.append(max_up)
 
-        # Terbukti jejak SHORT: lari turun > 1.0% dan tidak menyentuh SL sebelum turun
-        if max_dn >= 0.010 and max_up < sl_short_pct and end_ret < -0.004:
+        if max_dn >= 0.012 and max_up < sl_short_pct and end_ret < -0.005:
             short_wins += 1
-            avg_move_short.append(max_dn)
+            best_dn_list.append(max_dn)
 
-    sig_label = "-".join(current_sig)
-    if total_matches == 0:
-        return None, sig_label, f"pola [{sig_label}] belum punya jejak 2j terakhir"
+    if total_matches < 2:
+        return None, trigger_fp, f"candle [{trigger_fp}] baru muncul {total_matches}x di 18j"
 
-    if long_wins >= 1 and long_wins > short_wins and (long_wins / total_matches) >= 0.60:
-        best_up = max(avg_move_long) * 100
-        return "LONG", sig_label, f"jejak [{sig_label}] terbukti LONG ({long_wins}/{total_matches}x, max +{best_up:.1f}%)"
+    long_rate = long_wins / total_matches
+    short_rate = short_wins / total_matches
 
-    if short_wins >= 1 and short_wins > long_wins and (short_wins / total_matches) >= 0.60:
-        best_dn = max(avg_move_short) * 100
-        return "SHORT", sig_label, f"jejak [{sig_label}] terbukti SHORT ({short_wins}/{total_matches}x, max -{best_dn:.1f}%)"
+    if long_wins >= 2 and long_rate >= 0.55 and long_wins > short_wins:
+        avg_up = float(np.mean(best_up_list)) * 100
+        return (
+            "LONG",
+            trigger_fp,
+            f"1-candle [{trigger_fp}] terbukti LONG ({long_wins}/{total_matches}x = {long_rate*100:.0f}%, avg +{avg_up:.1f}%)",
+        )
 
-    return None, sig_label, f"jejak [{sig_label}] belum konsisten ({long_wins}L/{short_wins}S dari {total_matches}x)"
+    if short_wins >= 2 and short_rate >= 0.55 and short_wins > long_wins:
+        avg_dn = float(np.mean(best_dn_list)) * 100
+        return (
+            "SHORT",
+            trigger_fp,
+            f"1-candle [{trigger_fp}] terbukti SHORT ({short_wins}/{total_matches}x = {short_rate*100:.0f}%, avg -{avg_dn:.1f}%)",
+        )
+
+    return (
+        None,
+        trigger_fp,
+        f"candle [{trigger_fp}] belum konsisten ({long_wins}L/{short_wins}S dari {total_matches}x)",
+    )
 
 
-def learn_coin_rhythm(df):
+def learn_coin_rhythm_15m(df):
     """
-    Membedah 3 JAM TERAKHIR (36 candle 5m) dan 15-30 MENIT TERAKHIR (3-6 candle 5m):
-    - Deteksi apakah koin SEDANG LIAR AKTIF vs DIAM/LAMBAT
-    - Klasifikasi tipe koin: NAIK/TURUN TERUS EKSTREM (One-Way) vs AYUNAN BOLAK-BALIK EKSTREM (Two-Way)
+    Mempelajari ritme koin di timeframe 15 menit (15m):
+    - 18 jam terakhir (72 candle 15m) untuk jejak kebiasaan 1-candle
+    - 6 jam terakhir (24 candle 15m) untuk deteksi keaktifan & tipe gerakan
+    - 1 jam terakhir (4 candle 15m) & 15 menit terakhir (1 candle 15m) untuk deteksi DIAM/LAMBAT
     """
     c_close = df.iloc[-2]
     c_live = df.iloc[-1]
@@ -354,134 +368,102 @@ def learn_coin_rhythm(df):
     atr = float(c_close["atr"])
     atr_pct = (atr / pr) if pr > 0 else 0.0
 
-    # Jendela 3 jam terakhir (36 candle 5m yang sudah tutup)
-    win_3h = df.iloc[-38:-2].copy().reset_index(drop=True)
-    win_3h["rng_pct"] = (win_3h["high"] - win_3h["low"]) / win_3h["close"]
+    # 72 candle 15m yang sudah tutup = 18 jam terakhir
+    win_18h = df.iloc[-74:-2].copy().reset_index(drop=True)
+    win_18h["rng_pct"] = (win_18h["high"] - win_18h["low"]) / win_18h["close"]
 
-    # Jendela 2 jam terakhir (24 candle 5m) untuk memori jejak pola candle
-    win_2h = win_3h.iloc[-24:].copy().reset_index(drop=True)
+    # 24 candle 15m terakhir = 6 jam terakhir
+    win_6h = win_18h.iloc[-24:].copy().reset_index(drop=True)
+    # 12 candle 15m terakhir = 3 jam terakhir
+    win_3h = win_18h.iloc[-12:].copy().reset_index(drop=True)
+    # 4 candle 15m terakhir = 1 jam terakhir
+    last_1h = win_18h.iloc[-4:]
+    # 1 candle 15m terakhir = 15 menit terakhir
+    last_15m = win_18h.iloc[-1]
 
-    last_6 = win_3h.iloc[-6:]
-    last_3 = win_3h.iloc[-3:]
+    swing_15m = float(last_15m["rng_pct"])
+    swing_1h = float(last_1h["rng_pct"].mean())
 
-    swing_30m = float(last_6["rng_pct"].mean())
-    swing_15m = float(last_3["rng_pct"].mean())
+    rolling_4_max = float(win_6h["rng_pct"].rolling(4).mean().max())
+    energy_retention = (swing_1h / rolling_4_max) if rolling_4_max > 0 else 1.0
 
-    rolling_6_max = float(win_3h["rng_pct"].rolling(6).mean().max())
-    energy_retention = (swing_30m / rolling_6_max) if rolling_6_max > 0 else 1.0
+    hi_6h = float(win_6h["high"].max())
+    lo_6h = float(win_6h["low"].min())
+    range_6h_pct = ((hi_6h - lo_6h) / lo_6h) if lo_6h > 0 else 0.0
 
+    # Klasifikasi Tipe Koin dalam 3 jam terakhir (12 candle 15m): Satu Arah Ekstrem vs Bolak-Balik Ekstrem
+    start_3h = float(win_3h.iloc[0]["open"])
     hi_3h = float(win_3h["high"].max())
     lo_3h = float(win_3h["low"].min())
-    range_3h_pct = ((hi_3h - lo_3h) / lo_3h) if lo_3h > 0 else 0.0
+    range_3h = hi_3h - lo_3h
+    net_3h = ((pr - start_3h) / start_3h) if start_3h > 0 else 0.0
+    directional_efficiency = (abs(pr - start_3h) / range_3h) if range_3h > 0 else 0.0
 
-    pr_30m_ago = float(df.iloc[-8]["close"])
-    net_move_30m = abs(pr - pr_30m_ago) / pr_30m_ago if pr_30m_ago > 0 else 0.0
-
-    # Klasifikasi Tipe Koin dalam 2 jam terakhir: Satu Arah Ekstrem vs Ayunan Bolak-Balik Ekstrem
-    start_2h = float(win_2h.iloc[0]["open"])
-    hi_2h = float(win_2h["high"].max())
-    lo_2h = float(win_2h["low"].min())
-    range_2h = hi_2h - lo_2h
-    net_2h = ((pr - start_2h) / start_2h) if start_2h > 0 else 0.0
-    directional_efficiency = (abs(pr - start_2h) / range_2h) if range_2h > 0 else 0.0
-
-    if directional_efficiency >= 0.58 and net_2h >= 0.035:
+    if directional_efficiency >= 0.56 and net_3h >= 0.045:
         coin_mode = "ONE_WAY_UP"
-        behavior_label = f"NAIK TERUS EKSTREM (+{net_2h*100:.1f}% / 2j)"
-    elif directional_efficiency >= 0.58 and net_2h <= -0.035:
+        behavior_label = f"NAIK TERUS EKSTREM (+{net_3h*100:.1f}% / 3j)"
+    elif directional_efficiency >= 0.56 and net_3h <= -0.045:
         coin_mode = "ONE_WAY_DOWN"
-        behavior_label = f"TURUN TERUS EKSTREM ({net_2h*100:.1f}% / 2j)"
+        behavior_label = f"TURUN TERUS EKSTREM ({net_3h*100:.1f}% / 3j)"
     else:
         coin_mode = "TWO_WAY_SWING"
-        behavior_label = f"AYUNAN NAIK-TURUN EKSTREM (Rentang {range_3h_pct*100:.1f}% / 3j)"
+        behavior_label = f"AYUNAN NAIK-TURUN EKSTREM (Rentang {range_6h_pct*100:.1f}% / 6j)"
 
-    vol_30m = float(last_6["volume"].mean())
-    vol_prev = float(win_3h.iloc[:-6]["volume"].mean())
-    vol_rhythm = (vol_30m / vol_prev) if vol_prev > 0 else 1.0
+    vol_1h = float(last_1h["volume"].mean())
+    vol_prev = float(win_6h.iloc[:-4]["volume"].mean())
+    vol_rhythm = (vol_1h / vol_prev) if vol_prev > 0 else 1.0
 
-    upper_wicks_pct = (win_3h["high"] - win_3h[["open", "close"]].max(axis=1)) / win_3h["close"]
-    lower_wicks_pct = (win_3h[["open", "close"]].min(axis=1) - win_3h["low"]) / win_3h["close"]
+    upper_wicks_pct = (win_6h["high"] - win_6h[["open", "close"]].max(axis=1)) / win_6h["close"]
+    lower_wicks_pct = (win_6h[["open", "close"]].min(axis=1) - win_6h["low"]) / win_6h["close"]
     typical_upper_wick = float(np.percentile(upper_wicks_pct, 80))
     typical_lower_wick = float(np.percentile(lower_wicks_pct, 80))
 
-    dirs = np.where(win_3h["close"] > win_3h["open"], 1, np.where(win_3h["close"] < win_3h["open"], -1, 0))
-    streaks = []
-    cur_len = 0
-    cur_dir = 0
-    for d_val in dirs:
-        if d_val == 0:
-            continue
-        if d_val == cur_dir:
-            cur_len += 1
-        else:
-            if cur_len > 0:
-                streaks.append(cur_len)
-            cur_dir = d_val
-            cur_len = 1
-    if cur_len > 0:
-        streaks.append(cur_len)
-
-    avg_wave_candles = float(np.percentile(streaks, 75)) if streaks else 4.0
-    avg_wave_candles = max(3.0, min(8.0, avg_wave_candles))
-
-    live_streak = 0
-    last_dir = dirs[-1] if len(dirs) > 0 else 0
-    if last_dir != 0:
-        for d_val in reversed(dirs):
-            if d_val == last_dir:
-                live_streak += 1
-            else:
-                break
-
     is_awake = (
-        range_3h_pct >= MIN_RECENT_3H_MOVE
-        and swing_30m >= MIN_RECENT_30M_SWING
-        and swing_15m >= MIN_LAST_3_CANDLE_SWING
+        range_6h_pct >= MIN_RECENT_6H_MOVE
+        and swing_1h >= MIN_RECENT_1H_SWING
+        and swing_15m >= MIN_LAST_15M_SWING
         and energy_retention >= MIN_ENERGY_RETENTION
         and vol_rhythm >= MIN_LIVE_VOL_RATIO
     )
 
     if not is_awake:
-        if swing_15m < MIN_LAST_3_CANDLE_SWING:
-            wake_status = f"DIAM / LAMBAT (15m terakhir candle mengecil {swing_15m*100:.2f}%)"
-        elif swing_30m < MIN_RECENT_30M_SWING:
-            wake_status = f"DIAM / LAMBAT (ayunan 30m cuma {swing_30m*100:.2f}%)"
+        if swing_15m < MIN_LAST_15M_SWING:
+            wake_status = f"DIAM / LAMBAT (candle 15m terakhir mengecil {swing_15m*100:.2f}%)"
+        elif swing_1h < MIN_RECENT_1H_SWING:
+            wake_status = f"DIAM / LAMBAT (ayunan 1j cuma {swing_1h*100:.2f}%)"
         elif energy_retention < MIN_ENERGY_RETENTION:
-            wake_status = f"MULAI DIAM (kecepatan turun ke {energy_retention*100:.0f}% dari puncak 3j)"
+            wake_status = f"MULAI DIAM (kecepatan 1j turun ke {energy_retention*100:.0f}% dari puncak 6j)"
         elif vol_rhythm < MIN_LIVE_VOL_RATIO:
-            wake_status = f"SEPI / LAMBAT (volume 30m turun ke {vol_rhythm*100:.0f}%)"
+            wake_status = f"SEPI / LAMBAT (volume 1j turun ke {vol_rhythm*100:.0f}%)"
         else:
-            wake_status = f"KURANG EKSTREM (rentang 3j cuma {range_3h_pct*100:.1f}%)"
+            wake_status = f"KURANG EKSTREM (rentang 6j cuma {range_6h_pct*100:.1f}%)"
     else:
         wake_status = (
-            f"AKTIF {behavior_label} | Ayunan 15m/30m: {swing_15m*100:.2f}%/{swing_30m*100:.2f}%"
+            f"AKTIF {behavior_label} | Lebar 15m/1j: {swing_15m*100:.2f}%/{swing_1h*100:.2f}%"
         )
 
-    live_pace = max(swing_15m, swing_30m)
-    sl_long_pct = max(MIN_SL_PCT, min(MAX_SL_PCT, max(1.85 * live_pace, typical_lower_wick * 1.45)))
-    sl_short_pct = max(MIN_SL_PCT, min(MAX_SL_PCT, max(1.85 * live_pace, typical_upper_wick * 1.45)))
+    live_pace = max(swing_15m, swing_1h)
+    sl_long_pct = max(MIN_SL_PCT, min(MAX_SL_PCT, max(1.35 * live_pace, typical_lower_wick * 1.40)))
+    sl_short_pct = max(MIN_SL_PCT, min(MAX_SL_PCT, max(1.35 * live_pace, typical_upper_wick * 1.40)))
 
-    lock_trigger_pct = max(0.010, min(0.022, live_pace * 1.6))
-    trail_act_pct = lock_trigger_pct + 0.003
-    trail_callback = max(0.008, min(0.018, max(live_pace * 1.25, max(typical_upper_wick, typical_lower_wick) * 1.15)))
-    trail_tight_callback = max(0.005, trail_callback * 0.55)
+    lock_trigger_pct = max(0.012, min(0.025, live_pace * 1.25))
+    trail_act_pct = lock_trigger_pct + 0.004
+    trail_callback = max(0.010, min(0.020, max(live_pace * 0.95, max(typical_upper_wick, typical_lower_wick) * 1.10)))
+    trail_tight_callback = max(0.006, trail_callback * 0.55)
 
     return {
         "is_awake": is_awake,
         "wake_status": wake_status,
         "coin_mode": coin_mode,
         "behavior_label": behavior_label,
-        "win_2h": win_2h,
+        "win_18h": win_18h,
         "swing_15m": swing_15m,
-        "swing_30m": swing_30m,
-        "net_move_30m": net_move_30m,
-        "range_3h_pct": range_3h_pct,
+        "swing_1h": swing_1h,
+        "range_6h_pct": range_6h_pct,
         "energy_retention": energy_retention,
         "atr_pct": atr_pct,
         "typical_upper_wick": typical_upper_wick,
         "typical_lower_wick": typical_lower_wick,
-        "avg_wave_candles": avg_wave_candles,
-        "live_streak": live_streak,
         "vol_rhythm": vol_rhythm,
         "sl_long_pct": sl_long_pct,
         "sl_short_pct": sl_short_pct,
@@ -519,20 +501,19 @@ def find_wildest_coin(contracts, max_notional, exclude_syms=None):
     best_live_score = -1.0
 
     for sym, pct, vol, _ in cands[:MAX_SCAN_CANDIDATES]:
-        df = fetch_klines(sym, "5m", 75)
-        if df is None or len(df) < 55:
+        df = fetch_klines(sym, TIMEFRAME, 95)
+        if df is None or len(df) < 76:
             continue
         df = add_ind(df)
-        rhythm = learn_coin_rhythm(df)
+        rhythm = learn_coin_rhythm_15m(df)
 
         if not rhythm["is_awake"]:
             continue
 
         live_score = (
             (rhythm["swing_15m"] * 2200.0)
-            + (rhythm["swing_30m"] * 1800.0)
-            + (rhythm["net_move_30m"] * 900.0)
-            + (rhythm["range_3h_pct"] * 120.0)
+            + (rhythm["swing_1h"] * 1800.0)
+            + (rhythm["range_6h_pct"] * 150.0)
             + (math.log10(max(vol, 1.0)) * 5.0)
         )
         if live_score > best_live_score:
@@ -545,17 +526,19 @@ def find_wildest_coin(contracts, max_notional, exclude_syms=None):
 
 def analyze_locked_coin(sym, state):
     """
-    Memantau 1 koin terkunci:
-    1. Jika mulai DIAM/LAMBAT -> UNLOCK otomatis
+    Memantau 1 koin terkunci pada timeframe 15m:
+    1. Jika candle 15m terakhir mengecil/diam -> UNLOCK otomatis
     2. Jika Tipe ONE_WAY (Naik/Turun Terus Ekstrem) -> Ikut gelombang arus utama
-    3. Jika Tipe TWO_WAY (Ayunan Naik-Turun Ekstrem) -> Ikut Jejak Pola 3-Candle 2 jam terakhir
+    3. Jika Tipe TWO_WAY (Ayunan Naik-Turun Ekstrem) -> Langsung tembak berdasarkan
+       1-candle 15m terakhir yang terbukti berhasil dalam jejak 18 jam koin tersebut
+       + konfirmasi harga live saat ini
     """
-    df = fetch_klines(sym, "5m", 75)
-    if df is None or len(df) < 55:
-        return True, None, "data candle sementara kurang"
+    df = fetch_klines(sym, TIMEFRAME, 95)
+    if df is None or len(df) < 76:
+        return True, None, "data candle 15m sementara kurang"
 
     df = add_ind(df)
-    rhythm = learn_coin_rhythm(df)
+    rhythm = learn_coin_rhythm_15m(df)
 
     if not rhythm["is_awake"]:
         return False, None, rhythm["wake_status"]
@@ -566,9 +549,10 @@ def analyze_locked_coin(sym, state):
 
     candle_key = str(c_close["time"])
     if state.get("last_entry_candle", {}).get(sym) == candle_key:
-        return True, None, f"{rhythm['wake_status']} | tunggu candle 5m berikutnya"
+        return True, None, f"{rhythm['wake_status']} | sudah entry di candle 15m ini"
 
     pr = float(c_live["close"])
+    op_live = float(c_live["open"])
     adx = float(c_close["adx"])
     pdi = float(c_close["pdi"])
     mdi = float(c_close["mdi"])
@@ -582,7 +566,7 @@ def analyze_locked_coin(sym, state):
     )
     rng1 = hi1 - lo1
     if rng1 <= 0 or vma <= 0:
-        return True, None, f"candle datar | {rhythm['wake_status']}"
+        return True, None, f"candle 15m datar | {rhythm['wake_status']}"
 
     body_ratio = abs(cl1 - op1) / rng1
     upper_wick_ratio = (hi1 - max(op1, cl1)) / rng1
@@ -592,22 +576,22 @@ def analyze_locked_coin(sym, state):
     coin_mode = rhythm["coin_mode"]
 
     # ==========================================================================
-    # JURUS A: KOIN NAIK TERUS / TURUN TERUS EKSTREM (IKUT GELOMBANG ARUS)
+    # JURUS A: KOIN NAIK TERUS / TURUN TERUS EKSTREM (IKUT GELOMBANG ARUS 15M)
     # ==========================================================================
     if coin_mode in ("ONE_WAY_UP", "ONE_WAY_DOWN"):
         if adx < MIN_ADX_TREND:
             return True, None, f"tren jeda (ADX {adx:.1f}) | {rhythm['wake_status']}"
         if body_ratio < 0.42 or vol_ratio < 1.05:
-            return True, None, f"tunggu dorongan solid (body {body_ratio*100:.0f}%, vol {vol_ratio:.1f}x) | {rhythm['wake_status']}"
+            return True, None, f"tunggu candle 15m solid (body {body_ratio*100:.0f}%, vol {vol_ratio:.1f}x) | {rhythm['wake_status']}"
 
         e9_now, e21_now = float(c_close["e9"]), float(c_close["e21"])
 
         if (
             coin_mode == "ONE_WAY_UP"
             and cl1 > op1
-            and upper_wick_ratio <= 0.30
+            and upper_wick_ratio <= 0.32
             and cl1 > float(c_prev["high"])
-            and pr >= cl1
+            and pr >= op_live
             and e9_now > e21_now
             and pdi > mdi
             and (48.0 <= rsi <= 76.0)
@@ -615,21 +599,21 @@ def analyze_locked_coin(sym, state):
             sl_dist = rhythm["sl_long_pct"]
             return True, {
                 "sym": sym,
-                "setup": "TREND-EXTREME-LONG",
+                "setup": "TREND-15M-LONG",
                 "dir": "LONG",
                 "side": "BUY",
                 "pr": pr,
                 "sl_dist": sl_dist,
                 "rhythm": rhythm,
                 "candle_key": candle_key,
-            }, f"ENTRY LONG (Lanjutan Naik Ekstrem) | SL {sl_dist*100:.2f}% | {rhythm['wake_status']}"
+            }, f"ENTRY LONG (Arus Naik 15m) | SL {sl_dist*100:.2f}% | {rhythm['wake_status']}"
 
         if (
             coin_mode == "ONE_WAY_DOWN"
             and cl1 < op1
-            and lower_wick_ratio <= 0.30
+            and lower_wick_ratio <= 0.32
             and cl1 < float(c_prev["low"])
-            and pr <= cl1
+            and pr <= op_live
             and e9_now < e21_now
             and mdi > pdi
             and (24.0 <= rsi <= 52.0)
@@ -637,29 +621,30 @@ def analyze_locked_coin(sym, state):
             sl_dist = rhythm["sl_short_pct"]
             return True, {
                 "sym": sym,
-                "setup": "TREND-EXTREME-SHORT",
+                "setup": "TREND-15M-SHORT",
                 "dir": "SHORT",
                 "side": "SELL",
                 "pr": pr,
                 "sl_dist": sl_dist,
                 "rhythm": rhythm,
                 "candle_key": candle_key,
-            }, f"ENTRY SHORT (Lanjutan Turun Ekstrem) | SL {sl_dist*100:.2f}% | {rhythm['wake_status']}"
+            }, f"ENTRY SHORT (Arus Turun 15m) | SL {sl_dist*100:.2f}% | {rhythm['wake_status']}"
 
         return True, None, f"mengawal arus {coin_mode} (RSI {rsi:.1f}) | {rhythm['wake_status']}"
 
     # ==========================================================================
-    # JURUS B: KOIN AYUNAN NAIK-TURUN EKSTREM (IKUT JEJAK POLA CANDLE 2 JAM)
+    # JURUS B: KOIN AYUNAN NAIK-TURUN EKSTREM (1-CANDLE 15M + JEJAK 18 JAM)
     # ==========================================================================
-    pat_dir, pat_label, pat_note = match_historical_candle_pattern(
-        rhythm["win_2h"], rhythm["sl_long_pct"], rhythm["sl_short_pct"]
+    pat_dir, trigger_fp, pat_note = learn_single_candle_history(
+        rhythm["win_18h"], rhythm["sl_long_pct"], rhythm["sl_short_pct"]
     )
 
-    if pat_dir == "LONG" and cl1 > op1 and pr >= op1:
+    # Konfirmasi live: harga candle 15m berjalan searah dengan sinyal jejak 18 jam
+    if pat_dir == "LONG" and pr >= op_live:
         sl_dist = rhythm["sl_long_pct"]
         return True, {
             "sym": sym,
-            "setup": f"JEJAK-POLA-LONG[{pat_label}]",
+            "setup": f"JEJAK-15M-LONG[{trigger_fp}]",
             "dir": "LONG",
             "side": "BUY",
             "pr": pr,
@@ -668,11 +653,11 @@ def analyze_locked_coin(sym, state):
             "candle_key": candle_key,
         }, f"ENTRY LONG ({pat_note}) | SL {sl_dist*100:.2f}% | {rhythm['wake_status']}"
 
-    if pat_dir == "SHORT" and cl1 < op1 and pr <= op1:
+    if pat_dir == "SHORT" and pr <= op_live:
         sl_dist = rhythm["sl_short_pct"]
         return True, {
             "sym": sym,
-            "setup": f"JEJAK-POLA-SHORT[{pat_label}]",
+            "setup": f"JEJAK-15M-SHORT[{trigger_fp}]",
             "dir": "SHORT",
             "side": "SELL",
             "pr": pr,
@@ -681,7 +666,7 @@ def analyze_locked_coin(sym, state):
             "candle_key": candle_key,
         }, f"ENTRY SHORT ({pat_note}) | SL {sl_dist*100:.2f}% | {rhythm['wake_status']}"
 
-    return True, None, f"scan pola: {pat_note} | {rhythm['wake_status']}"
+    return True, None, f"analisa 15m: {pat_note} | {rhythm['wake_status']}"
 
 
 def send_ord(params, pside):
@@ -722,8 +707,8 @@ def cancel_trailing_orders(sym, orders):
                 )
 
 
-def get_latest_rsi5(sym):
-    df = fetch_klines(sym, "5m", 30)
+def get_latest_rsi15(sym):
+    df = fetch_klines(sym, TIMEFRAME, 30)
     if df is None or len(df) < 18:
         return None
     df = add_ind(df)
@@ -836,7 +821,7 @@ def open_pos(sig, av, contracts, state):
     est_fee_usdt = notional * fee_roundtrip
     print(
         f"[ENTRY] {sig['setup']} {sym} ({sig['dir']}) | Entry: {sig['pr']} | "
-        f"SL Ritme: {sl_price:.{pp}f} (-{sl_dist*100:.2f}%) | "
+        f"SL 15m: {sl_price:.{pp}f} (-{sl_dist*100:.2f}%) | "
         f"Trailing: {act_price:.{pp}f} (Callback {cb_rate*100:.2f}%) | "
         f"Margin: ${notional/lev:.2f} ({int(used_margin_pct*100)}% x {lev}x) | Est. Fee: ~${est_fee_usdt:.4f}"
     )
@@ -872,8 +857,8 @@ def manage_pos(pos, contracts, state):
             "profit_locked": False,
             "locked_price": None,
             "trailing_tight": False,
-            "lock_trigger_pct": 0.012,
-            "trail_tight_callback": 0.006,
+            "lock_trigger_pct": 0.014,
+            "trail_tight_callback": 0.007,
         }
         state["active_trade"] = meta
         save_state(state)
@@ -881,8 +866,8 @@ def manage_pos(pos, contracts, state):
     mv = ((mp - ep) / ep) if d == "LONG" else ((ep - mp) / ep)
     pp = contracts.get(sym, {}).get("pp", 4)
     cs = "SELL" if d == "LONG" else "BUY"
-    lock_trigger = float(meta.get("lock_trigger_pct", 0.012))
-    tight_cb = float(meta.get("trail_tight_callback", 0.006))
+    lock_trigger = float(meta.get("lock_trigger_pct", 0.014))
+    tight_cb = float(meta.get("trail_tight_callback", 0.007))
 
     if not meta.get("profit_locked") and mv >= lock_trigger:
         fee_rate = get_taker_fee_rate(sym)
@@ -916,12 +901,12 @@ def manage_pos(pos, contracts, state):
             return
 
     if not meta.get("trailing_tight") and mv >= (lock_trigger * 2.5):
-        rsi5 = get_latest_rsi5(sym)
+        rsi15 = get_latest_rsi15(sym)
         is_exhausted = (
-            rsi5 is not None
+            rsi15 is not None
             and (
-                (d == "LONG" and rsi5 >= RSI_OVERBOUGHT_TIGHT)
-                or (d == "SHORT" and rsi5 <= RSI_OVERSOLD_TIGHT)
+                (d == "LONG" and rsi15 >= RSI_OVERBOUGHT_TIGHT)
+                or (d == "SHORT" and rsi15 <= RSI_OVERSOLD_TIGHT)
             )
         )
         if is_exhausted:
@@ -943,11 +928,11 @@ def manage_pos(pos, contracts, state):
                 state["active_trade"] = meta
                 save_state(state)
                 print(
-                    f"[TRAILING DIRAPATKAN] {sym} ({d}) | Profit: {mv*100:+.2f}% | RSI5: {rsi5:.1f} | Callback: {tight_cb*100:.2f}%"
+                    f"[TRAILING DIRAPATKAN] {sym} ({d}) | Profit: {mv*100:+.2f}% | RSI15: {rsi15:.1f} | Callback: {tight_cb*100:.2f}%"
                 )
                 return
 
-    print(f"[KAWAL RITME] {sym} ({d}) Entry={ep} | Mark={mp} ({mv * 100:+.2f}%)")
+    print(f"[KAWAL 15M] {sym} ({d}) Entry={ep} | Mark={mp} ({mv * 100:+.2f}%)")
 
 
 def evaluate_closed_trade(prev_trade, eq_before, eq_now, state):
@@ -975,7 +960,7 @@ def write_rep(av, eq, cnt, dd, locked_info, status_lines):
     body_lines = "\n".join(status_lines) if status_lines else "- Menunggu siklus berikutnya"
     lines = [
         "==========================================",
-        "  LAPORAN BOT FINAL (ARUS + JEJAK POLA)  ",
+        "  LAPORAN BOT FINAL 15M (1-CANDLE JEJAK)  ",
         "==========================================",
         f"UPDATE TERAKHIR : {now_wib()}",
         f"Koin Terkunci   : {sym_lock} (SL Beruntun: {sl_streak}/{MAX_CONSECUTIVE_SL})",
@@ -983,7 +968,7 @@ def write_rep(av, eq, cnt, dd, locked_info, status_lines):
         f"Ekuitas Saat Ini: {eq:.4f} USDT",
         f"Perubahan Harian: {dd:+.2f}%",
         f"Slot Aktif      : {cnt}/{MAX_SLOTS} (Max {int(MAX_MARGIN_CAP * 100)}% x {DEFAULT_LEVERAGE}x | Risk {int(RISK_BUDGET_PCT * 100)}%)",
-        "Status Real-Time & Analisis Pola:",
+        "Status 15m & Analisis Jejak:",
         body_lines,
         "==========================================",
     ]
@@ -992,7 +977,7 @@ def write_rep(av, eq, cnt, dd, locked_info, status_lines):
 
 
 def main():
-    print(f"=== BOT FINAL LIAR & JEJAK POLA ({now_wib()}) ===")
+    print(f"=== BOT FINAL 15M JEJAK 1-CANDLE ({now_wib()}) ===")
     av, eq = get_balance()
     pos = get_positions()
     contracts = get_contracts()
@@ -1071,7 +1056,7 @@ def main():
                 state.pop("locked_coin", None)
                 save_state(state)
             else:
-                print(f"[FOKUS 1 KOIN] {lsym} | {note}")
+                print(f"[FOKUS 15M] {lsym} | {note}")
                 if sig:
                     open_pos(sig, av, contracts, state)
                 write_rep(av, eq, len(get_positions()), dd, locked_coin, [f"- {lsym}: {note}"])
@@ -1079,7 +1064,7 @@ def main():
 
     pick = find_wildest_coin(contracts, max_notional, exclude_syms=exclude_syms)
     if not pick:
-        msg = "Semua koin kandidat sedang DIAM/LAMBAT (belum ada koin liar > $1M yang aktif 15-30m terakhir)."
+        msg = "Semua koin kandidat sedang DIAM/LAMBAT di 15m (belum ada koin liar > $1M yang aktif)."
         print(f"[HOLD] {msg}")
         write_rep(av, eq, 0, dd, {}, [f"- {msg}"])
         return
