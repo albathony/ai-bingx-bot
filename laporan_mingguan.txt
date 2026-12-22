@@ -1,12 +1,12 @@
 ==========================================
   LAPORAN BOT FINAL 15M (1-CANDLE JEJAK)  
 ==========================================
-UPDATE TERAKHIR : 2026-12-23 05:31:11 WIB
+UPDATE TERAKHIR : 2026-12-23 05:35:52 WIB
 Koin Terkunci   : SKYAI-USDT (SL Beruntun: 0/2)
 Saldo Tersedia  : 2.5381 USDT
 Ekuitas Saat Ini: 2.5381 USDT
 Perubahan Harian: +0.00%
 Slot Aktif      : 0/1 (Max 95% x 3x | Risk 4%)
 Status 15m & Analisis Jejak:
-- SKYAI-USDT: tunggu candle 15m solid (body 8%, vol 0.4x) | AKTIF NAIK TERUS EKSTREM (+20.7% / 3j) | Lebar 15m/1j: 6.31%/5.47%
+- SKYAI-USDT: tunggu candle 15m solid (body 8%, vol 0.4x) | AKTIF NAIK TERUS EKSTREM (+18.6% / 3j) | Lebar 15m/1j: 6.31%/5.47%
 ==========================================
