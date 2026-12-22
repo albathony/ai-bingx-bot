@@ -1,12 +1,12 @@
 ==========================================
   LAPORAN BOT JEJAK LONJAKAN & RITME      
 ==========================================
-UPDATE TERAKHIR : 2026-12-22 15:55:56 WIB
-Koin Terkunci   : INIT-USDT (SL Beruntun: 0/2)
+UPDATE TERAKHIR : 2026-12-22 16:01:06 WIB
+Koin Terkunci   : BMT-USDT (SL Beruntun: 0/2)
 Saldo Tersedia  : 5.1900 USDT
 Ekuitas Saat Ini: 5.1900 USDT
 Perubahan Harian: +0.00%
 Slot Aktif      : 0/1 (Max 95% x 3x | Risk 4%)
 Status Real-Time & Jejak Lonjakan:
-- INIT-USDT: tunggu candle solid (body 100%, vol 0.7x) | SEDANG LIAR [FASE_MELEMAH] | Lonjakan DUMP 47.2% (1100m lalu, retrace 96%) | Ayunan30m 9.55% | Ekor(A/B) 1.72%/4.05% | Gelombang 2/3c
+- BMT-USDT: data candle sementara kurang
 ==========================================
