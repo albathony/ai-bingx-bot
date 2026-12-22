@@ -1,12 +1,12 @@
 ==========================================
   LAPORAN BOT JEJAK LONJAKAN & RITME      
 ==========================================
-UPDATE TERAKHIR : 2026-12-22 18:01:13 WIB
-Koin Terkunci   : BMT-USDT (SL Beruntun: 0/2)
-Saldo Tersedia  : 6.3375 USDT
-Ekuitas Saat Ini: 6.3375 USDT
+UPDATE TERAKHIR : 2026-12-22 18:05:52 WIB
+Koin Terkunci   : Belum ada (Mencari koin liar real-time) (SL Beruntun: 0/2)
+Saldo Tersedia  : 4.1080 USDT
+Ekuitas Saat Ini: 6.3271 USDT
 Perubahan Harian: +0.00%
 Slot Aktif      : 1/1 (Max 95% x 3x | Risk 4%)
 Status Real-Time & Jejak Lonjakan:
-- BMT-USDT: SINYAL LONG | SL Ritme 3.80% | SEDANG LIAR [FASE_AYUNAN_LIAR] | Lonjakan PUMP 45.3% (480m lalu, retrace 20%) | Ayunan30m 3.07% | Ekor(A/B) 0.82%/0.98% | Gelombang 1/3c
+- Mengawal posisi aktif di BMT-USDT
 ==========================================
