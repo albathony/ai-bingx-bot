@@ -1,14 +1,14 @@
 ==========================================
    LAPORAN BOT SCALPING 5M (>1M VOL)      
 ==========================================
-UPDATE TERAKHIR : 2026-12-22 11:46:03 WIB
-Saldo Tersedia  : 4.3796 USDT
-Ekuitas Saat Ini: 4.3796 USDT
+UPDATE TERAKHIR : 2026-12-22 11:51:02 WIB
+Saldo Tersedia  : 4.2346 USDT
+Ekuitas Saat Ini: 4.2346 USDT
 Perubahan Harian: +0.00%
-Slot Aktif      : 1/1 (Alokasi 95% x 5x)
+Slot Aktif      : 0/1 (Alokasi 95% x 5x)
 Target Scalp    : TP +1.2% (+Fee) | SL -0.6%
 3 Kandidat Teratas:
-- HOME-USDT (+106.38%, vol $37.20M): siap SCALP SHORT 5m
-- INIT-USDT (-46.00%, vol $11.40M): tunggu cross EMA 9/21 (ADX 32.3, RSI 36.2, Vol 0.6x)
-- SKYAI-USDT (-26.71%, vol $7.28M): tunggu cross EMA 9/21 (ADX 47.8, RSI 78.3, Vol 0.7x)
+- HOME-USDT (+106.14%, vol $37.29M): tunggu cross EMA 9/21 (ADX 30.6, RSI 35.7, Vol 0.6x)
+- INIT-USDT (-47.94%, vol $11.42M): tunggu cross EMA 9/21 (ADX 32.7, RSI 35.1, Vol 1.0x)
+- SKYAI-USDT (-26.04%, vol $7.24M): tunggu cross EMA 9/21 (ADX 49.4, RSI 81.8, Vol 1.3x)
 ==========================================
