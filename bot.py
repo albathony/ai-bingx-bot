@@ -28,15 +28,23 @@ MAX_SCAN_CANDIDATES = 30
 MIN_ATR_PCT = 0.0025
 MIN_ADX_5M = 22.0
 
-# Pengali SL & TP Dinamis Berbasis ATR (Menyesuaikan Liar-Tidaknya Candle)
-ATR_SL_MULT = 2.2               # Jarak SL = 2.2x ayunan rata-rata candle 5m
+# SL & Trailing Dinamis Berbasis ATR (Tanpa TP kaku agar profit bisa lari jauh)
+ATR_SL_MULT = 2.2               # Jarak SL awal = 2.2x ayunan rata-rata candle 5m
 MIN_SL_PCT = 0.010              # Minimal jarak SL 1.0% (kebal wick sesaat)
 MAX_SL_PCT = 0.035              # Maksimal jarak SL 3.5%
-RR_RATIO = 1.8                  # Target TP bersih = 1.8x jarak SL (+ Fee)
 
-PROFIT_LOCK_TRIGGER_PCT = 0.010 # Geser SL ke BEP + Fee begitu profit jalan +1.0%
-SLIPPAGE_BUFFER_PCT = 0.0012
+# Tahap 1: Kunci Fee + Bantalan Profit begitu harga bergerak searah >= +1.0%
+PROFIT_LOCK_TRIGGER_PCT = 0.010
+SLIPPAGE_BUFFER_PCT = 0.0015
 DEFAULT_TAKER_FEE_RATE = 0.0005
+
+# Tahap 2: Trailing Stop aktif mengawal kelanjutan tren setelah melewati +1.2%
+TRAILING_ACTIVATION_PCT = 0.012 # Mulai aktif mengekor harga setelah profit +1.2%
+TRAILING_CALLBACK_RATE = 0.009  # Jarak ekor trailing normal 0.9% dari puncak harga
+TRAILING_TIGHT_PROFIT_PCT = 0.030 # Rapatkan trailing jika profit sudah lari >= +3.0%
+TRAILING_TIGHT_CALLBACK = 0.005 # Jarak ekor trailing rapat 0.5% saat RSI jenuh
+RSI_OVERBOUGHT_TIGHT = 76.0
+RSI_OVERSOLD_TIGHT = 24.0
 
 WIB = timezone(timedelta(hours=7))
 NON_CRYPTO = {
@@ -272,9 +280,9 @@ def eval_scalp_setup(sym, pct24, vol24, state):
         return None, "data 5m kurang"
 
     df = add_ind(df)
-    c_prev = df.iloc[-3]   # Candle 5m sebelum pemicu
-    c_close = df.iloc[-2]  # Candle 5m pemicu yang baru tutup
-    c_live = df.iloc[-1]   # Candle 5m berjalan saat ini
+    c_prev = df.iloc[-3]
+    c_close = df.iloc[-2]
+    c_live = df.iloc[-1]
 
     candle_key = str(c_close["time"])
     if state.get("last_entry_candle", {}).get(sym) == candle_key:
@@ -296,7 +304,6 @@ def eval_scalp_setup(sym, pct24, vol24, state):
     if vma <= 0:
         return None, "volume rata-rata nol"
 
-    # Baca anatomi & arah candle pemicu (c_close) + konfirmasi candle berjalan (c_live)
     op1, hi1, lo1, cl1 = (
         float(c_close["open"]), float(c_close["high"]),
         float(c_close["low"]), float(c_close["close"])
@@ -311,7 +318,6 @@ def eval_scalp_setup(sym, pct24, vol24, state):
     lower_wick_ratio = (min(op1, cl1) - lo1) / rng1
     vol_ratio = vol / vma
 
-    # Candle pemicu harus solid (badan >= 45% dari total panjang candle) & bukan jarum palsu
     if body_ratio < 0.45 or vol_ratio < 1.15:
         return None, f"candle 5m ragu (body {body_ratio*100:.0f}%, vol {vol_ratio:.1f}x)"
 
@@ -319,20 +325,13 @@ def eval_scalp_setup(sym, pct24, vol24, state):
     e9_now, e21_now = float(c_close["e9"]), float(c_close["e21"])
     e50_now = float(c_close["e50"])
 
-    # Hitung SL & TP dinamis mengikuti tingkat keliaran ATR koin
     raw_sl_pct = (ATR_SL_MULT * atr) / pr
     sl_dist = max(MIN_SL_PCT, min(MAX_SL_PCT, raw_sl_pct))
-    fee_roundtrip = DEFAULT_TAKER_FEE_RATE * 2.0
-    tp_dist = (sl_dist * RR_RATIO) + fee_roundtrip
 
     liq_score = min(math.log10(max(vol24, 1.0)), 9.0) * 3.0
     mom_score = min(vol_ratio, 4.0) * 5.0
     sc = liq_score + mom_score + min(adx, 45.0) + abs(pct24) * 0.4
 
-    # 1. ARAH CANDLE BULLISH (LONG):
-    # - Candle pemicu hijau kuat, ekor atas pendek (< 30%), tembus high candle sebelumnya
-    # - Harga live tetap bergerak di atas penutupan candle pemicu (tidak langsung berbalik turun)
-    # - EMA 9 > EMA 21 & harga di atas EMA 50
     bull_candle = (
         cl1 > op1
         and upper_wick_ratio <= 0.30
@@ -349,7 +348,6 @@ def eval_scalp_setup(sym, pct24, vol24, state):
 
     if bull_candle and bull_trend:
         sl = pr * (1.0 - sl_dist)
-        tp = pr * (1.0 + tp_dist)
         return {
             "sym": sym,
             "setup": "SCALP-5M-LONG",
@@ -357,21 +355,15 @@ def eval_scalp_setup(sym, pct24, vol24, state):
             "side": "BUY",
             "pr": pr,
             "sl": sl,
-            "tp": tp,
             "sl_dist": sl_dist,
-            "tp_dist": tp_dist,
             "pct24": pct24,
             "vol24": vol24,
             "adx": adx,
             "rsi": rsi,
             "candle_key": candle_key,
             "sc": sc,
-        }, f"siap LONG (SL {sl_dist*100:.2f}% / TP {tp_dist*100:.2f}%)"
+        }, f"siap LONG (SL {sl_dist*100:.2f}% | Trailing)"
 
-    # 2. ARAH CANDLE BEARISH (SHORT):
-    # - Candle pemicu merah kuat, ekor bawah pendek (< 30%), tembus low candle sebelumnya
-    # - Harga live tetap bergerak di bawah penutupan candle pemicu (tidak langsung memantul naik)
-    # - EMA 9 < EMA 21 & harga di bawah EMA 50
     bear_candle = (
         cl1 < op1
         and lower_wick_ratio <= 0.30
@@ -388,7 +380,6 @@ def eval_scalp_setup(sym, pct24, vol24, state):
 
     if bear_candle and bear_trend:
         sl = pr * (1.0 + sl_dist)
-        tp = pr * (1.0 - tp_dist)
         return {
             "sym": sym,
             "setup": "SCALP-5M-SHORT",
@@ -396,16 +387,14 @@ def eval_scalp_setup(sym, pct24, vol24, state):
             "side": "SELL",
             "pr": pr,
             "sl": sl,
-            "tp": tp,
             "sl_dist": sl_dist,
-            "tp_dist": tp_dist,
             "pct24": pct24,
             "vol24": vol24,
             "adx": adx,
             "rsi": rsi,
             "candle_key": candle_key,
             "sc": sc,
-        }, f"siap SHORT (SL {sl_dist*100:.2f}% / TP {tp_dist*100:.2f}%)"
+        }, f"siap SHORT (SL {sl_dist*100:.2f}% | Trailing)"
 
     return None, f"tunggu arah candle 5m solid (ADX {adx:.1f}, RSI {rsi:.1f})"
 
@@ -435,6 +424,27 @@ def cancel_sl_orders(sym, orders):
                 )
 
 
+def cancel_trailing_orders(sym, orders):
+    for o in orders:
+        if "TRAILING" in o.get("type", ""):
+            oid = o.get("orderId")
+            if oid is not None:
+                bx_req(
+                    "DELETE",
+                    "/openApi/swap/v2/trade/order",
+                    {"symbol": sym, "orderId": oid},
+                    signed=True,
+                )
+
+
+def get_latest_rsi5(sym):
+    df = fetch_klines(sym, "5m", 30)
+    if df is None or len(df) < 18:
+        return None
+    df = add_ind(df)
+    return float(df.iloc[-2]["rsi"])
+
+
 def open_pos(sig, av, contracts, state):
     sym = sig["sym"]
     sp = contracts[sym]
@@ -443,13 +453,7 @@ def open_pos(sig, av, contracts, state):
     real_fee = get_taker_fee_rate(sym)
     fee_roundtrip = real_fee * 2.0
     sl_dist = sig["sl_dist"]
-    tp_dist = (sl_dist * RR_RATIO) + fee_roundtrip
 
-    tp_price = (
-        sig["pr"] * (1.0 + tp_dist)
-        if sig["dir"] == "LONG"
-        else sig["pr"] * (1.0 - tp_dist)
-    )
     sl_price = (
         sig["pr"] * (1.0 - sl_dist)
         if sig["dir"] == "LONG"
@@ -470,15 +474,12 @@ def open_pos(sig, av, contracts, state):
             signed=True,
         )
 
-    # Hitung alokasi modal dinamis sesuai jarak SL:
-    # Semakin lebar SL koin liar, porsi margin otomatis disesuaikan agar kerugian maksimal tetap ~4% saldo
     ideal_margin_pct = RISK_BUDGET_PCT / ((sl_dist + fee_roundtrip) * lev)
     used_margin_pct = min(MAX_MARGIN_CAP, max(0.35, ideal_margin_pct))
 
     rq = (av * used_margin_pct * lev) / sig["pr"]
     qty = floor_step(rq, sp["qp"])
 
-    # Jika ukuran dinamis terlalu kecil untuk batas minimal order BingX, coba naikkan hingga batas MAX_MARGIN_CAP
     if qty < sp["mq"] or (qty * sig["pr"]) < sp["mu"]:
         used_margin_pct = MAX_MARGIN_CAP
         rq = (av * used_margin_pct * lev) / sig["pr"]
@@ -499,6 +500,7 @@ def open_pos(sig, av, contracts, state):
     cs = "SELL" if sig["dir"] == "LONG" else "BUY"
     pp = sp["pp"]
 
+    # 1. Pasang Stop Loss Dinamis Awal
     send_ord(
         {
             "symbol": sym,
@@ -511,12 +513,19 @@ def open_pos(sig, av, contracts, state):
         sig["dir"],
     )
 
+    # 2. Pasang Trailing Stop (Aktif setelah +1.2% agar profit bisa lari tanpa batas kaku)
+    act_price = (
+        sig["pr"] * (1.0 + TRAILING_ACTIVATION_PCT)
+        if sig["dir"] == "LONG"
+        else sig["pr"] * (1.0 - TRAILING_ACTIVATION_PCT)
+    )
     send_ord(
         {
             "symbol": sym,
             "side": cs,
-            "type": "TAKE_PROFIT_MARKET",
-            "stopPrice": f"{tp_price:.{pp}f}",
+            "type": "TRAILING_STOP_MARKET",
+            "activationPrice": f"{act_price:.{pp}f}",
+            "priceRate": TRAILING_CALLBACK_RATE,
             "quantity": qty,
             "workingType": "MARK_PRICE",
         },
@@ -529,6 +538,7 @@ def open_pos(sig, av, contracts, state):
         "open_ts": int(time.time()),
         "profit_locked": False,
         "locked_price": None,
+        "trailing_tight": False,
     }
     state.setdefault("last_entry_candle", {})[sym] = sig["candle_key"]
     save_state(state)
@@ -537,8 +547,8 @@ def open_pos(sig, av, contracts, state):
     est_fee_usdt = notional * fee_roundtrip
     print(
         f"[ENTRY] {sig['setup']} {sym} ({sig['dir']}) | Entry: {sig['pr']} | "
-        f"TP (+Fee): {tp_price:.{pp}f} (+{tp_dist*100:.2f}%) | "
         f"SL: {sl_price:.{pp}f} (-{sl_dist*100:.2f}%) | "
+        f"Trailing Aktif: {act_price:.{pp}f} (Callback {TRAILING_CALLBACK_RATE*100:.1f}%) | "
         f"Margin: ${notional/lev:.2f} ({int(used_margin_pct*100)}% x {lev}x) | Est. Fee: ~${est_fee_usdt:.4f}"
     )
     return True
@@ -571,6 +581,7 @@ def manage_pos(pos, contracts, state):
             "open_ts": int(time.time()),
             "profit_locked": False,
             "locked_price": None,
+            "trailing_tight": False,
         }
         state["active_trade"] = meta
         save_state(state)
@@ -579,6 +590,7 @@ def manage_pos(pos, contracts, state):
     pp = contracts.get(sym, {}).get("pp", 4)
     cs = "SELL" if d == "LONG" else "BUY"
 
+    # Tahap 1: Geser SL ke BEP + Fee + Bantalan Profit begitu profit >= +1.0%
     if not meta.get("profit_locked") and mv >= PROFIT_LOCK_TRIGGER_PCT:
         fee_rate = get_taker_fee_rate(sym)
         funding_ratio = get_funding_paid_ratio(
@@ -610,7 +622,40 @@ def manage_pos(pos, contracts, state):
             )
             return
 
-    print(f"[KAWAL SCALP] {sym} ({d}) Entry={ep} | Mark={mp} ({mv * 100:+.2f}%)")
+    # Tahap 2: Jika tren lari kencang (>= +3.0%) & RSI sudah jenuh, rapatkan trailing ke 0.5%
+    if not meta.get("trailing_tight") and mv >= TRAILING_TIGHT_PROFIT_PCT:
+        rsi5 = get_latest_rsi5(sym)
+        is_exhausted = (
+            rsi5 is not None
+            and (
+                (d == "LONG" and rsi5 >= RSI_OVERBOUGHT_TIGHT)
+                or (d == "SHORT" and rsi5 <= RSI_OVERSOLD_TIGHT)
+            )
+        )
+        if is_exhausted:
+            cancel_trailing_orders(sym, orders)
+            res = send_ord(
+                {
+                    "symbol": sym,
+                    "side": cs,
+                    "type": "TRAILING_STOP_MARKET",
+                    "activationPrice": f"{mp:.{pp}f}",
+                    "priceRate": TRAILING_TIGHT_CALLBACK,
+                    "quantity": amt,
+                    "workingType": "MARK_PRICE",
+                },
+                d,
+            )
+            if res.get("code") == 0:
+                meta["trailing_tight"] = True
+                state["active_trade"] = meta
+                save_state(state)
+                print(
+                    f"[TRAILING DIRAPATKAN] {sym} ({d}) | Profit: {mv*100:+.2f}% | RSI5: {rsi5:.1f} | Callback: {TRAILING_TIGHT_CALLBACK*100:.1f}%"
+                )
+                return
+
+    print(f"[KAWAL TRAILING] {sym} ({d}) Entry={ep} | Mark={mp} ({mv * 100:+.2f}%)")
 
 
 def write_rep(av, eq, cnt, dd, radar):
@@ -619,14 +664,14 @@ def write_rep(av, eq, cnt, dd, radar):
     )
     lines = [
         "==========================================",
-        "   LAPORAN BOT SCALPING 5M (DINAMIS ATR)  ",
+        "  LAPORAN BOT SCALPING 5M (LOCK+TRAILING) ",
         "==========================================",
         f"UPDATE TERAKHIR : {now_wib()}",
         f"Saldo Tersedia  : {av:.4f} USDT",
         f"Ekuitas Saat Ini: {eq:.4f} USDT",
         f"Perubahan Harian: {dd:+.2f}%",
         f"Slot Aktif      : {cnt}/{MAX_SLOTS} (Max {int(MAX_MARGIN_CAP * 100)}% x {DEFAULT_LEVERAGE}x | Risk {int(RISK_BUDGET_PCT * 100)}%)",
-        f"Target Dinamis  : SL {MIN_SL_PCT*100:.1f}%-{MAX_SL_PCT*100:.1f}% (2.2x ATR) | TP {RR_RATIO}x SL + Fee",
+        f"Proteksi Profit : Lock Fee +{PROFIT_LOCK_TRIGGER_PCT*100:.1f}% | Trail Aktif +{TRAILING_ACTIVATION_PCT*100:.1f}% ({TRAILING_CALLBACK_RATE*100:.1f}% -> {TRAILING_TIGHT_CALLBACK*100:.1f}%)",
         "3 Kandidat Teratas:",
         radar_lines,
         "==========================================",
@@ -636,7 +681,7 @@ def write_rep(av, eq, cnt, dd, radar):
 
 
 def main():
-    print(f"=== BOT SCALPING 5M DINAMIS BINGX ({now_wib()}) ===")
+    print(f"=== BOT SCALPING 5M LOCK+TRAILING ({now_wib()}) ===")
     av, eq = get_balance()
     pos = get_positions()
     contracts = get_contracts()
