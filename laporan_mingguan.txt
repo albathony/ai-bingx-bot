@@ -1,14 +1,14 @@
 ==========================================
    LAPORAN BOT SCALPING 5M (DINAMIS ATR)  
 ==========================================
-UPDATE TERAKHIR : 2026-12-22 12:36:02 WIB
+UPDATE TERAKHIR : 2026-12-22 12:40:59 WIB
 Saldo Tersedia  : 5.4679 USDT
 Ekuitas Saat Ini: 5.4679 USDT
 Perubahan Harian: +0.00%
 Slot Aktif      : 0/1 (Max 95% x 3x | Risk 4%)
 Target Dinamis  : SL 1.0%-3.5% (2.2x ATR) | TP 1.8x SL + Fee
 3 Kandidat Teratas:
-- HOME-USDT (+112.50%, vol $38.44M): tunggu arah candle 5m solid (ADX 25.7, RSI 48.2)
-- INIT-USDT (-51.77%, vol $11.80M): candle 5m ragu (body 69%, vol 1.1x)
-- SKYAI-USDT (-29.07%, vol $6.99M): tunggu arah candle 5m solid (ADX 41.9, RSI 49.6)
+- HOME-USDT (+110.87%, vol $38.52M): candle 5m ragu (body 18%, vol 0.7x)
+- INIT-USDT (-53.65%, vol $11.86M): candle 5m ragu (body 4%, vol 1.8x)
+- SKYAI-USDT (-25.64%, vol $6.97M): candle 5m ragu (body 46%, vol 0.8x)
 ==========================================
