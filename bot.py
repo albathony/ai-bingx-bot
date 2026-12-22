@@ -22,27 +22,23 @@ RISK_BUDGET_PCT = 0.04          # Target maksimal rugi per trade = 4% dari saldo
 DEFAULT_LEVERAGE = 3            # Leverage 3x agar tahan ayunan candle koin liar
 DAILY_DRAWDOWN_LIMIT = 0.25
 
+# Syarat Saringan Koin Liar Awal (Volume > $1.000.000)
 MIN_24H_VOLUME_USDT = 1_000_000.0
-MIN_24H_CHANGE_PCT = 2.5
-MAX_SCAN_CANDIDATES = 30
-MIN_ATR_PCT = 0.0025
-MIN_ADX_5M = 22.0
+MIN_24H_CHANGE_PCT = 8.0
+MAX_SCAN_CANDIDATES = 25
 
-# SL & Trailing Dinamis Berbasis ATR (Tanpa TP kaku agar profit bisa lari jauh)
-ATR_SL_MULT = 2.2               # Jarak SL awal = 2.2x ayunan rata-rata candle 5m
-MIN_SL_PCT = 0.010              # Minimal jarak SL 1.0% (kebal wick sesaat)
-MAX_SL_PCT = 0.035              # Maksimal jarak SL 3.5%
+# Batas Ketahanan Kunci 1 Koin (Unlock jika koin mulai jinak atau tidak terbaca)
+MIN_LOCK_ATR_PCT = 0.0035       # Lepas kunci jika ayunan 5m menyusut di bawah 0.35%
+MIN_LOCK_VOL_RATIO = 0.55       # Lepas kunci jika volume terkini < 55% ritme volume koin itu
+MAX_CONSECUTIVE_SL = 2          # Lepas kunci jika terkena 2x SL beruntun di koin yang sama
+MIN_ADX_5M = 21.0
 
-# Tahap 1: Kunci Fee + Bantalan Profit begitu harga bergerak searah >= +1.0%
-PROFIT_LOCK_TRIGGER_PCT = 0.010
+# Batas Keamanan SL & Trailing Adaptif (Mengikuti Ritme Ekor & Gelombang Koin)
+MIN_SL_PCT = 0.012              # Minimal jarak SL 1.2%
+MAX_SL_PCT = 0.038              # Maksimal jarak SL 3.8%
 SLIPPAGE_BUFFER_PCT = 0.0015
 DEFAULT_TAKER_FEE_RATE = 0.0005
 
-# Tahap 2: Trailing Stop aktif mengawal kelanjutan tren setelah melewati +1.2%
-TRAILING_ACTIVATION_PCT = 0.012 # Mulai aktif mengekor harga setelah profit +1.2%
-TRAILING_CALLBACK_RATE = 0.009  # Jarak ekor trailing normal 0.9% dari puncak harga
-TRAILING_TIGHT_PROFIT_PCT = 0.030 # Rapatkan trailing jika profit sudah lari >= +3.0%
-TRAILING_TIGHT_CALLBACK = 0.005 # Jarak ekor trailing rapat 0.5% saat RSI jenuh
 RSI_OVERBOUGHT_TIGHT = 76.0
 RSI_OVERSOLD_TIGHT = 24.0
 
@@ -53,7 +49,7 @@ NON_CRYPTO = {
     "XAU", "XAG", "XAUT", "PAXG", "EUR", "GBP", "JPY", "NAS100", "SP500",
     "US30", "US100", "US500", "WTI", "BRENT", "NATGAS", "BABA", "NIO",
 }
-HEAVY_COINS = {"BTC", "ETH"}
+EXCLUDED_MAJOR_COINS = {"BTC", "ETH", "BNB", "SOL", "XRP", "ADA", "TRX", "LTC", "TON", "AVAX"}
 
 
 def now_wib():
@@ -196,7 +192,7 @@ def get_contracts():
                 sym.endswith("-USDT")
                 and int(c.get("status", 1)) == 1
                 and base not in NON_CRYPTO
-                and base not in HEAVY_COINS
+                and base not in EXCLUDED_MAJOR_COINS
                 and str(c.get("apiStateOpen", "true")).lower() == "true"
             ):
                 info[sym] = {
@@ -208,7 +204,7 @@ def get_contracts():
     return info
 
 
-def fetch_klines(sym, interval, limit=80):
+def fetch_klines(sym, interval, limit=110):
     res = bx_req(
         "GET",
         "/openApi/swap/v3/quote/klines",
@@ -222,34 +218,12 @@ def fetch_klines(sym, interval, limit=80):
     return df.sort_values("time").reset_index(drop=True)
 
 
-def get_active_scalp_coins(contracts, max_notional):
-    res = bx_req("GET", "/openApi/swap/v2/quote/ticker")
-    cands = []
-    if res.get("code") == 0:
-        for t in res.get("data", []):
-            sym = str(t.get("symbol", "")).upper()
-            if sym not in contracts:
-                continue
-            sp = contracts[sym]
-            vol = float(t.get("quoteVolume", 0))
-            pct = float(t.get("priceChangePercent", 0))
-            last_pr = float(t.get("lastPrice", 0))
-            if last_pr <= 0 or vol < MIN_24H_VOLUME_USDT or abs(pct) < MIN_24H_CHANGE_PCT:
-                continue
-            est_qty = floor_step(max_notional / last_pr, sp["qp"])
-            if est_qty < sp["mq"] or (est_qty * last_pr) < sp["mu"]:
-                continue
-            cands.append((sym, pct, vol))
-    cands.sort(key=lambda x: (abs(x[1]), x[2]), reverse=True)
-    return cands[:MAX_SCAN_CANDIDATES]
-
-
 def add_ind(df):
     c, h, l = df["close"], df["high"], df["low"]
     df["e9"] = c.ewm(span=9, adjust=False).mean()
     df["e21"] = c.ewm(span=21, adjust=False).mean()
     df["e50"] = c.ewm(span=50, adjust=False).mean()
-    df["vma"] = df["volume"].rolling(20, min_periods=3).mean()
+    df["vma"] = df["volume"].rolling(24, min_periods=5).mean()
 
     d = c.diff()
     g = d.clip(lower=0).ewm(alpha=1 / 14, adjust=False).mean()
@@ -274,22 +248,176 @@ def add_ind(df):
     return df
 
 
-def eval_scalp_setup(sym, pct24, vol24, state):
-    df = fetch_klines(sym, "5m", 65)
-    if df is None or len(df) < 55:
-        return None, "data 5m kurang"
+def learn_coin_rhythm(df):
+    """
+    Mempelajari 4 karakter ritme dari 90 candle 5m terakhir koin yang dikunci:
+    1. Kebiasaan panjang ekor (wick) -> untuk menentukan SL anti-stop-hunt
+    2. Kedalaman koreksi rata-rata (pullback depth) -> untuk tahu titik napas koin
+    3. Durasi gelombang searah (streak) & jarak lari -> untuk mencegah masuk di ujung pucuk
+    4. Ritme kecepatan volume & volatilitas -> untuk tahu kapan koin mulai jinak
+    """
+    hist = df.iloc[-92:-2].copy()
+    c_close = df.iloc[-2]
+    c_live = df.iloc[-1]
+
+    pr = float(c_live["close"])
+    atr = float(c_close["atr"])
+    atr_pct = (atr / pr) if pr > 0 else 0.0
+
+    # 1. Ritme Ekor (Wick Rhythm): persentil 80 ekor atas & bawah dalam persen harga
+    upper_wicks_pct = (hist["high"] - hist[["open", "close"]].max(axis=1)) / hist["close"]
+    lower_wicks_pct = (hist[["open", "close"]].min(axis=1) - hist["low"]) / hist["close"]
+    typical_upper_wick = float(np.percentile(upper_wicks_pct, 80))
+    typical_lower_wick = float(np.percentile(lower_wicks_pct, 80))
+
+    # 2. Ritme Durasi Gelombang (Berapa candle berturut-turut koin ini biasa lari sebelum istirahat)
+    dirs = np.where(hist["close"] > hist["open"], 1, np.where(hist["close"] < hist["open"], -1, 0))
+    streaks = []
+    cur_len = 0
+    cur_dir = 0
+    for d_val in dirs:
+        if d_val == 0:
+            continue
+        if d_val == cur_dir:
+            cur_len += 1
+        else:
+            if cur_len > 0:
+                streaks.append(cur_len)
+            cur_dir = d_val
+            cur_len = 1
+    if cur_len > 0:
+        streaks.append(cur_len)
+
+    avg_wave_candles = float(np.percentile(streaks, 75)) if streaks else 4.0
+    avg_wave_candles = max(3.0, min(8.0, avg_wave_candles))
+
+    # Hitung sudah berapa candle gelombang saat ini berlari
+    live_streak = 0
+    last_dir = dirs[-1] if len(dirs) > 0 else 0
+    if last_dir != 0:
+        for d_val in reversed(dirs):
+            if d_val == last_dir:
+                live_streak += 1
+            else:
+                break
+
+    # 3. Ritme Kedalaman Tarikan Napas (Pullback terhadap EMA9 & EMA21)
+    dist_e21_pct = ((hist["close"] - hist["e21"]).abs() / hist["close"])
+    typical_swing_radius = float(np.percentile(dist_e21_pct, 75))
+
+    # 4. Ritme Kecepatan Volume (Bandingkan rata-rata 6 candle terbaru vs 60 candle sebelumnya)
+    recent_vol = float(df.iloc[-7:-1]["volume"].mean())
+    base_vol = float(df.iloc[-67:-7]["volume"].mean())
+    rhythm_vol_ratio = (recent_vol / base_vol) if base_vol > 0 else 1.0
+
+    # Struktur Swing High / Swing Low 24 candle (2 jam terakhir)
+    win24 = df.iloc[-26:-2]
+    swing_high = float(win24["high"].max())
+    swing_low = float(win24["low"].min())
+    range_pos = ((pr - swing_low) / (swing_high - swing_low)) if swing_high > swing_low else 0.5
+
+    # Kalkulasi SL, Trigger Kunci Fee, & Trailing yang disesuaikan dengan ritme koin ini
+    # SL wajib di luar kebiasaan ekor sapuan (wick) + 1.8x ATR
+    sl_long_pct = max(MIN_SL_PCT, min(MAX_SL_PCT, max(1.9 * atr_pct, typical_lower_wick * 1.45)))
+    sl_short_pct = max(MIN_SL_PCT, min(MAX_SL_PCT, max(1.9 * atr_pct, typical_upper_wick * 1.45)))
+
+    # Trigger Lock Fee & Trailing menyesuaikan lebar napas koin
+    lock_trigger_pct = max(0.010, min(0.022, atr_pct * 1.8))
+    trail_act_pct = lock_trigger_pct + 0.003
+    trail_callback = max(0.008, min(0.018, max(atr_pct * 1.35, max(typical_upper_wick, typical_lower_wick) * 1.15)))
+    trail_tight_callback = max(0.005, trail_callback * 0.55)
+
+    return {
+        "atr_pct": atr_pct,
+        "typical_upper_wick": typical_upper_wick,
+        "typical_lower_wick": typical_lower_wick,
+        "avg_wave_candles": avg_wave_candles,
+        "live_streak": live_streak,
+        "last_dir": int(last_dir),
+        "typical_swing_radius": typical_swing_radius,
+        "rhythm_vol_ratio": rhythm_vol_ratio,
+        "swing_high": swing_high,
+        "swing_low": swing_low,
+        "range_pos": range_pos,
+        "sl_long_pct": sl_long_pct,
+        "sl_short_pct": sl_short_pct,
+        "lock_trigger_pct": lock_trigger_pct,
+        "trail_act_pct": trail_act_pct,
+        "trail_callback": trail_callback,
+        "trail_tight_callback": trail_tight_callback,
+    }
+
+
+def find_wildest_coin(contracts, max_notional, exclude_syms=None):
+    """Mencari 1 koin paling liar (Volume > $1M) saat belum ada koin yang dikunci"""
+    exclude_syms = exclude_syms or set()
+    res = bx_req("GET", "/openApi/swap/v2/quote/ticker")
+    cands = []
+    if res.get("code") == 0:
+        for t in res.get("data", []):
+            sym = str(t.get("symbol", "")).upper()
+            if sym not in contracts or sym in exclude_syms:
+                continue
+            sp = contracts[sym]
+            vol = float(t.get("quoteVolume", 0))
+            pct = float(t.get("priceChangePercent", 0))
+            last_pr = float(t.get("lastPrice", 0))
+            if last_pr <= 0 or vol < MIN_24H_VOLUME_USDT or abs(pct) < MIN_24H_CHANGE_PCT:
+                continue
+            est_qty = floor_step(max_notional / last_pr, sp["qp"])
+            if est_qty < sp["mq"] or (est_qty * last_pr) < sp["mu"]:
+                continue
+            cands.append((sym, pct, vol))
+
+    cands.sort(key=lambda x: (abs(x[1]), x[2]), reverse=True)
+
+    # Uji 8 kandidat teratas untuk memastikan ritme ATR-nya benar-benar liar
+    best_pick = None
+    best_score = -1.0
+    for sym, pct, vol in cands[:8]:
+        df = fetch_klines(sym, "5m", 100)
+        if df is None or len(df) < 60:
+            continue
+        df = add_ind(df)
+        rhythm = learn_coin_rhythm(df)
+        if rhythm["atr_pct"] < MIN_LOCK_ATR_PCT:
+            continue
+        score = (rhythm["atr_pct"] * 1000.0) + min(abs(pct), 80.0) * 0.4 + math.log10(max(vol, 1.0)) * 2.0
+        if score > best_score:
+            best_score = score
+            best_pick = (sym, pct, vol, rhythm)
+        time.sleep(0.05)
+
+    return best_pick
+
+
+def analyze_locked_coin(sym, state):
+    """
+    Membedah pergerakan & ritme 1 koin terkunci.
+    Mengembalikan: (status_alive, reason_or_signal_dict, rhythm_summary)
+    """
+    df = fetch_klines(sym, "5m", 105)
+    if df is None or len(df) < 65:
+        return True, None, "data candle sementara kurang"
 
     df = add_ind(df)
+    rhythm = learn_coin_rhythm(df)
+
+    # Cek apakah koin mulai jinak / kehilangan ritme liarnya -> UNLOCK
+    if rhythm["atr_pct"] < MIN_LOCK_ATR_PCT:
+        return False, None, f"koin mulai jinak (ATR {rhythm['atr_pct']*100:.2f}% < {MIN_LOCK_ATR_PCT*100:.2f}%)"
+    if rhythm["rhythm_vol_ratio"] < MIN_LOCK_VOL_RATIO:
+        return False, None, f"volume mengering ({rhythm['rhythm_vol_ratio']*100:.0f}% dari ritme normal)"
+
     c_prev = df.iloc[-3]
     c_close = df.iloc[-2]
     c_live = df.iloc[-1]
 
     candle_key = str(c_close["time"])
     if state.get("last_entry_candle", {}).get(sym) == candle_key:
-        return None, "sudah entry di candle 5m ini"
+        return True, None, "menunggu candle 5m berikutnya setelah entry terakhir"
 
     pr = float(c_live["close"])
-    atr = float(c_close["atr"])
     adx = float(c_close["adx"])
     pdi = float(c_close["pdi"])
     mdi = float(c_close["mdi"])
@@ -297,41 +425,37 @@ def eval_scalp_setup(sym, pct24, vol24, state):
     vol = float(c_close["volume"])
     vma = float(c_close["vma"])
 
-    if pr <= 0 or atr <= 0 or (atr / pr) < MIN_ATR_PCT:
-        return None, "volatilitas 5m terlalu kecil"
+    rhythm_info = (
+        f"ATR {rhythm['atr_pct']*100:.2f}% | Ekor(A/B) {rhythm['typical_upper_wick']*100:.2f}%/{rhythm['typical_lower_wick']*100:.2f}% | "
+        f"Gelombang {rhythm['live_streak']}/{rhythm['avg_wave_candles']:.0f}c | VolRitme {rhythm['rhythm_vol_ratio']:.2f}x"
+    )
+
     if adx < MIN_ADX_5M:
-        return None, f"pasar sideways (ADX {adx:.1f} < {MIN_ADX_5M:.0f})"
-    if vma <= 0:
-        return None, "volume rata-rata nol"
+        return True, None, f"istirahat sideways (ADX {adx:.1f}) | {rhythm_info}"
 
     op1, hi1, lo1, cl1 = (
         float(c_close["open"]), float(c_close["high"]),
         float(c_close["low"]), float(c_close["close"])
     )
     rng1 = hi1 - lo1
-    if rng1 <= 0:
-        return None, "candle 5m datar"
+    if rng1 <= 0 or vma <= 0:
+        return True, None, f"candle datar | {rhythm_info}"
 
-    body1 = abs(cl1 - op1)
-    body_ratio = body1 / rng1
+    body_ratio = abs(cl1 - op1) / rng1
     upper_wick_ratio = (hi1 - max(op1, cl1)) / rng1
     lower_wick_ratio = (min(op1, cl1) - lo1) / rng1
     vol_ratio = vol / vma
 
-    if body_ratio < 0.45 or vol_ratio < 1.15:
-        return None, f"candle 5m ragu (body {body_ratio*100:.0f}%, vol {vol_ratio:.1f}x)"
+    if body_ratio < 0.42 or vol_ratio < 1.10:
+        return True, None, f"menunggu dorongan candle solid (body {body_ratio*100:.0f}%, vol {vol_ratio:.1f}x) | {rhythm_info}"
 
+    e9_now, e21_now, e50_now = float(c_close["e9"]), float(c_close["e21"]), float(c_close["e50"])
     e9_prev, e21_prev = float(c_prev["e9"]), float(c_prev["e21"])
-    e9_now, e21_now = float(c_close["e9"]), float(c_close["e21"])
-    e50_now = float(c_close["e50"])
 
-    raw_sl_pct = (ATR_SL_MULT * atr) / pr
-    sl_dist = max(MIN_SL_PCT, min(MAX_SL_PCT, raw_sl_pct))
+    # Cek apakah gelombang searah sudah kelelahan (melebihi durasi rata-rata ritme koin)
+    wave_exhausted = rhythm["live_streak"] >= rhythm["avg_wave_candles"]
 
-    liq_score = min(math.log10(max(vol24, 1.0)), 9.0) * 3.0
-    mom_score = min(vol_ratio, 4.0) * 5.0
-    sc = liq_score + mom_score + min(adx, 45.0) + abs(pct24) * 0.4
-
+    # 1. PELUANG LONG (Tren naik + pullback/pantulan sesuai ritme + belum di pucuk gelombang)
     bull_candle = (
         cl1 > op1
         and upper_wick_ratio <= 0.30
@@ -343,27 +467,27 @@ def eval_scalp_setup(sym, pct24, vol24, state):
         and (e9_now - e21_now) >= (e9_prev - e21_prev)
         and cl1 > e50_now
         and pdi > mdi
-        and (50.0 <= rsi <= 70.0)
+        and (48.0 <= rsi <= 70.0)
     )
+    # Jangan FOMO jika harga sudah mentok di puncak swing 2 jam dan gelombang sudah kepanjangan
+    not_chasing_top = not (wave_exhausted and rhythm["range_pos"] > 0.88)
 
-    if bull_candle and bull_trend:
-        sl = pr * (1.0 - sl_dist)
-        return {
+    if bull_candle and bull_trend and not_chasing_top:
+        sl_dist = rhythm["sl_long_pct"]
+        return True, {
             "sym": sym,
-            "setup": "SCALP-5M-LONG",
+            "setup": "RHYTHM-LONG",
             "dir": "LONG",
             "side": "BUY",
             "pr": pr,
-            "sl": sl,
             "sl_dist": sl_dist,
-            "pct24": pct24,
-            "vol24": vol24,
+            "rhythm": rhythm,
             "adx": adx,
             "rsi": rsi,
             "candle_key": candle_key,
-            "sc": sc,
-        }, f"siap LONG (SL {sl_dist*100:.2f}% | Trailing)"
+        }, f"SINYAL LONG | SL Ritme {sl_dist*100:.2f}% | {rhythm_info}"
 
+    # 2. PELUANG SHORT (Tren turun atau patah gelombang naik di pucuk + candle merah solid)
     bear_candle = (
         cl1 < op1
         and lower_wick_ratio <= 0.30
@@ -375,28 +499,26 @@ def eval_scalp_setup(sym, pct24, vol24, state):
         and (e21_now - e9_now) >= (e21_prev - e9_prev)
         and cl1 < e50_now
         and mdi > pdi
-        and (30.0 <= rsi <= 50.0)
+        and (30.0 <= rsi <= 52.0)
     )
+    not_chasing_bottom = not (wave_exhausted and rhythm["range_pos"] < 0.12)
 
-    if bear_candle and bear_trend:
-        sl = pr * (1.0 + sl_dist)
-        return {
+    if bear_candle and bear_trend and not_chasing_bottom:
+        sl_dist = rhythm["sl_short_pct"]
+        return True, {
             "sym": sym,
-            "setup": "SCALP-5M-SHORT",
+            "setup": "RHYTHM-SHORT",
             "dir": "SHORT",
             "side": "SELL",
             "pr": pr,
-            "sl": sl,
             "sl_dist": sl_dist,
-            "pct24": pct24,
-            "vol24": vol24,
+            "rhythm": rhythm,
             "adx": adx,
             "rsi": rsi,
             "candle_key": candle_key,
-            "sc": sc,
-        }, f"siap SHORT (SL {sl_dist*100:.2f}% | Trailing)"
+        }, f"SINYAL SHORT | SL Ritme {sl_dist*100:.2f}% | {rhythm_info}"
 
-    return None, f"tunggu arah candle 5m solid (ADX {adx:.1f}, RSI {rsi:.1f})"
+    return True, None, f"mengamati ritme ({rhythm_info})"
 
 
 def send_ord(params, pside):
@@ -449,6 +571,7 @@ def open_pos(sig, av, contracts, state):
     sym = sig["sym"]
     sp = contracts[sym]
     lev = DEFAULT_LEVERAGE
+    rhythm = sig["rhythm"]
 
     real_fee = get_taker_fee_rate(sym)
     fee_roundtrip = real_fee * 2.0
@@ -500,7 +623,7 @@ def open_pos(sig, av, contracts, state):
     cs = "SELL" if sig["dir"] == "LONG" else "BUY"
     pp = sp["pp"]
 
-    # 1. Pasang Stop Loss Dinamis Awal
+    # 1. Pasang Stop Loss di luar jangkauan kebiasaan ekor (wick) koin
     send_ord(
         {
             "symbol": sym,
@@ -513,11 +636,13 @@ def open_pos(sig, av, contracts, state):
         sig["dir"],
     )
 
-    # 2. Pasang Trailing Stop (Aktif setelah +1.2% agar profit bisa lari tanpa batas kaku)
+    # 2. Pasang Trailing Stop yang disesuaikan dengan ritme napas koin
+    act_pct = rhythm["trail_act_pct"]
+    cb_rate = round(rhythm["trail_callback"], 4)
     act_price = (
-        sig["pr"] * (1.0 + TRAILING_ACTIVATION_PCT)
+        sig["pr"] * (1.0 + act_pct)
         if sig["dir"] == "LONG"
-        else sig["pr"] * (1.0 - TRAILING_ACTIVATION_PCT)
+        else sig["pr"] * (1.0 - act_pct)
     )
     send_ord(
         {
@@ -525,7 +650,7 @@ def open_pos(sig, av, contracts, state):
             "side": cs,
             "type": "TRAILING_STOP_MARKET",
             "activationPrice": f"{act_price:.{pp}f}",
-            "priceRate": TRAILING_CALLBACK_RATE,
+            "priceRate": cb_rate,
             "quantity": qty,
             "workingType": "MARK_PRICE",
         },
@@ -535,10 +660,13 @@ def open_pos(sig, av, contracts, state):
     state["active_trade"] = {
         "symbol": sym,
         "direction": sig["dir"],
+        "entry_price": sig["pr"],
         "open_ts": int(time.time()),
         "profit_locked": False,
         "locked_price": None,
         "trailing_tight": False,
+        "lock_trigger_pct": rhythm["lock_trigger_pct"],
+        "trail_tight_callback": round(rhythm["trail_tight_callback"], 4),
     }
     state.setdefault("last_entry_candle", {})[sym] = sig["candle_key"]
     save_state(state)
@@ -547,8 +675,8 @@ def open_pos(sig, av, contracts, state):
     est_fee_usdt = notional * fee_roundtrip
     print(
         f"[ENTRY] {sig['setup']} {sym} ({sig['dir']}) | Entry: {sig['pr']} | "
-        f"SL: {sl_price:.{pp}f} (-{sl_dist*100:.2f}%) | "
-        f"Trailing Aktif: {act_price:.{pp}f} (Callback {TRAILING_CALLBACK_RATE*100:.1f}%) | "
+        f"SL Ritme: {sl_price:.{pp}f} (-{sl_dist*100:.2f}%) | "
+        f"Trailing: {act_price:.{pp}f} (Callback {cb_rate*100:.2f}%) | "
         f"Margin: ${notional/lev:.2f} ({int(used_margin_pct*100)}% x {lev}x) | Est. Fee: ~${est_fee_usdt:.4f}"
     )
     return True
@@ -578,10 +706,13 @@ def manage_pos(pos, contracts, state):
         meta = {
             "symbol": sym,
             "direction": d,
+            "entry_price": ep,
             "open_ts": int(time.time()),
             "profit_locked": False,
             "locked_price": None,
             "trailing_tight": False,
+            "lock_trigger_pct": 0.012,
+            "trail_tight_callback": 0.006,
         }
         state["active_trade"] = meta
         save_state(state)
@@ -589,9 +720,11 @@ def manage_pos(pos, contracts, state):
     mv = ((mp - ep) / ep) if d == "LONG" else ((ep - mp) / ep)
     pp = contracts.get(sym, {}).get("pp", 4)
     cs = "SELL" if d == "LONG" else "BUY"
+    lock_trigger = float(meta.get("lock_trigger_pct", 0.012))
+    tight_cb = float(meta.get("trail_tight_callback", 0.006))
 
-    # Tahap 1: Geser SL ke BEP + Fee + Bantalan Profit begitu profit >= +1.0%
-    if not meta.get("profit_locked") and mv >= PROFIT_LOCK_TRIGGER_PCT:
+    # Tahap 1: Geser SL ke BEP + Fee + Bantalan Profit sesuai ritme koin
+    if not meta.get("profit_locked") and mv >= lock_trigger:
         fee_rate = get_taker_fee_rate(sym)
         funding_ratio = get_funding_paid_ratio(
             sym, meta.get("open_ts", time.time()), amt * ep
@@ -622,8 +755,8 @@ def manage_pos(pos, contracts, state):
             )
             return
 
-    # Tahap 2: Jika tren lari kencang (>= +3.0%) & RSI sudah jenuh, rapatkan trailing ke 0.5%
-    if not meta.get("trailing_tight") and mv >= TRAILING_TIGHT_PROFIT_PCT:
+    # Tahap 2: Rapatkan Trailing jika profit sudah lari >= 2.5x trigger & RSI 5m jenuh
+    if not meta.get("trailing_tight") and mv >= (lock_trigger * 2.5):
         rsi5 = get_latest_rsi5(sym)
         is_exhausted = (
             rsi5 is not None
@@ -640,7 +773,7 @@ def manage_pos(pos, contracts, state):
                     "side": cs,
                     "type": "TRAILING_STOP_MARKET",
                     "activationPrice": f"{mp:.{pp}f}",
-                    "priceRate": TRAILING_TIGHT_CALLBACK,
+                    "priceRate": tight_cb,
                     "quantity": amt,
                     "workingType": "MARK_PRICE",
                 },
@@ -651,29 +784,49 @@ def manage_pos(pos, contracts, state):
                 state["active_trade"] = meta
                 save_state(state)
                 print(
-                    f"[TRAILING DIRAPATKAN] {sym} ({d}) | Profit: {mv*100:+.2f}% | RSI5: {rsi5:.1f} | Callback: {TRAILING_TIGHT_CALLBACK*100:.1f}%"
+                    f"[TRAILING DIRAPATKAN] {sym} ({d}) | Profit: {mv*100:+.2f}% | RSI5: {rsi5:.1f} | Callback: {tight_cb*100:.2f}%"
                 )
                 return
 
-    print(f"[KAWAL TRAILING] {sym} ({d}) Entry={ep} | Mark={mp} ({mv * 100:+.2f}%)")
+    print(f"[KAWAL RITME] {sym} ({d}) Entry={ep} | Mark={mp} ({mv * 100:+.2f}%)")
 
 
-def write_rep(av, eq, cnt, dd, radar):
-    radar_lines = (
-        "\n".join(radar[:3]) if radar else "- Belum ada kandidat volume > 1M yang lolos"
-    )
+def evaluate_closed_trade(prev_trade, eq_before, eq_now, state):
+    """Mencatat apakah trade terakhir profit atau kena SL untuk menghitung streak SL koin terkunci"""
+    sym = prev_trade.get("symbol")
+    if not sym:
+        return
+    locked_info = state.get("locked_coin", {})
+    if locked_info.get("symbol") != sym:
+        return
+
+    if eq_now < eq_before:
+        locked_info["loss_streak"] = int(locked_info.get("loss_streak", 0)) + 1
+        print(f"[EVALUASI] {sym} ditutup rugi (SL streak: {locked_info['loss_streak']}/{MAX_CONSECUTIVE_SL})")
+    else:
+        locked_info["loss_streak"] = 0
+        print(f"[EVALUASI] {sym} ditutup profit (SL streak di-reset ke 0)")
+
+    state["locked_coin"] = locked_info
+    save_state(state)
+
+
+def write_rep(av, eq, cnt, dd, locked_info, status_lines):
+    sym_lock = locked_info.get("symbol", "Belum ada (Mencari koin liar)")
+    sl_streak = locked_info.get("loss_streak", 0)
+    body_lines = "\n".join(status_lines) if status_lines else "- Menunggu siklus berikutnya"
     lines = [
         "==========================================",
-        "  LAPORAN BOT SCALPING 5M (LOCK+TRAILING) ",
+        "  LAPORAN BOT KUNCI 1 KOIN LIAR (RITME)   ",
         "==========================================",
         f"UPDATE TERAKHIR : {now_wib()}",
+        f"Koin Terkunci   : {sym_lock} (SL Beruntun: {sl_streak}/{MAX_CONSECUTIVE_SL})",
         f"Saldo Tersedia  : {av:.4f} USDT",
         f"Ekuitas Saat Ini: {eq:.4f} USDT",
         f"Perubahan Harian: {dd:+.2f}%",
         f"Slot Aktif      : {cnt}/{MAX_SLOTS} (Max {int(MAX_MARGIN_CAP * 100)}% x {DEFAULT_LEVERAGE}x | Risk {int(RISK_BUDGET_PCT * 100)}%)",
-        f"Proteksi Profit : Lock Fee +{PROFIT_LOCK_TRIGGER_PCT*100:.1f}% | Trail Aktif +{TRAILING_ACTIVATION_PCT*100:.1f}% ({TRAILING_CALLBACK_RATE*100:.1f}% -> {TRAILING_TIGHT_CALLBACK*100:.1f}%)",
-        "3 Kandidat Teratas:",
-        radar_lines,
+        "Status & Analisis Ritme:",
+        body_lines,
         "==========================================",
     ]
     with open(REPORT_FILE, "w", encoding="utf-8") as f:
@@ -681,7 +834,7 @@ def write_rep(av, eq, cnt, dd, radar):
 
 
 def main():
-    print(f"=== BOT SCALPING 5M LOCK+TRAILING ({now_wib()}) ===")
+    print(f"=== BOT KUNCI 1 KOIN LIAR & RITME ({now_wib()}) ===")
     av, eq = get_balance()
     pos = get_positions()
     contracts = get_contracts()
@@ -698,13 +851,18 @@ def main():
         f"Saldo: {av:.4f} | Ekuitas: {eq:.4f} | Harian: {dd:+.2f}% | Slot: {len(pos)}/{MAX_SLOTS}"
     )
 
+    # 1. Jika ada posisi terbuka, kawal dengan Lock Fee + Trailing Ritme
     if len(pos) >= MAX_SLOTS:
         for p in pos:
             manage_pos(p, contracts, state)
         active_syms = ", ".join(str(p.get("symbol", "")) for p in pos)
-        write_rep(av, eq, len(pos), dd, [f"- Sedang mengawal posisi aktif: {active_syms}"])
+        write_rep(
+            av, eq, len(pos), dd, state.get("locked_coin", {}),
+            [f"- Mengawal posisi aktif di {active_syms}"]
+        )
         return
 
+    # 2. Bersihkan sisa order jika posisi sebelumnya baru tertutup
     prev = state.pop("active_trade", None)
     if prev and prev.get("symbol"):
         psym = prev["symbol"]
@@ -714,37 +872,84 @@ def main():
             {"symbol": psym},
             signed=True,
         )
+        eq_before = float(state.get("last_equity", eq))
+        evaluate_closed_trade(prev, eq_before, eq, state)
         save_state(state)
         print(f"[CLEANUP] Posisi {psym} ({prev.get('direction', '')}) selesai, sisa order dibersihkan.")
 
+    state["last_equity"] = eq
+    save_state(state)
+
     if dd <= -(DAILY_DRAWDOWN_LIMIT * 100):
-        write_rep(av, eq, 0, dd, ["- Batas rugi harian tercapai"])
+        write_rep(av, eq, 0, dd, state.get("locked_coin", {}), ["- Batas rugi harian tercapai"])
         return
 
     if av < 1.0:
         print(f"[STOP] Saldo tersedia (${av:.2f}) terlalu kecil untuk futures.")
-        write_rep(av, eq, 0, dd, ["- Saldo di bawah $1"])
+        write_rep(av, eq, 0, dd, state.get("locked_coin", {}), ["- Saldo di bawah $1"])
         return
 
     max_notional = av * MAX_MARGIN_CAP * DEFAULT_LEVERAGE
-    best = None
-    radar = []
+    locked_coin = state.get("locked_coin", {})
+    exclude_syms = set()
 
-    for sym, pct, vol in get_active_scalp_coins(contracts, max_notional):
-        sig, reason = eval_scalp_setup(sym, pct, vol, state)
-        radar.append(f"- {sym} ({pct:+.2f}%, vol ${vol / 1e6:.2f}M): {reason}")
-        if sig and (best is None or sig["sc"] > best["sc"]):
-            best = sig
-        time.sleep(0.05)
+    # 3. Cek apakah sudah ada 1 koin liar yang dikunci
+    if locked_coin.get("symbol"):
+        lsym = locked_coin["symbol"]
+        if locked_coin.get("loss_streak", 0) >= MAX_CONSECUTIVE_SL:
+            print(f"[UNLOCK] Melepas {lsym} karena terkena {MAX_CONSECUTIVE_SL}x SL beruntun.")
+            exclude_syms.add(lsym)
+            locked_coin = {}
+            state.pop("locked_coin", None)
+            save_state(state)
+        elif lsym not in contracts:
+            print(f"[UNLOCK] Melepas {lsym} karena kontrak tidak aktif.")
+            locked_coin = {}
+            state.pop("locked_coin", None)
+            save_state(state)
+        else:
+            still_wild, sig, note = analyze_locked_coin(lsym, state)
+            if not still_wild:
+                print(f"[UNLOCK] Melepas {lsym}: {note}")
+                exclude_syms.add(lsym)
+                locked_coin = {}
+                state.pop("locked_coin", None)
+                save_state(state)
+            else:
+                print(f"[FOKUS 1 KOIN] {lsym} | {note}")
+                if sig:
+                    open_pos(sig, av, contracts, state)
+                write_rep(av, eq, len(get_positions()), dd, locked_coin, [f"- {lsym}: {note}"])
+                return
 
-    if best:
-        open_pos(best, av, contracts, state)
+    # 4. Jika belum ada koin terkunci (atau baru saja di-unlock), cari 1 koin paling liar > $1M
+    pick = find_wildest_coin(contracts, max_notional, exclude_syms=exclude_syms)
+    if not pick:
+        msg = "Belum ditemukan koin liar baru (Vol > $1M, gerak >= 8%) yang muat untuk saldo."
+        print(f"[HOLD] {msg}")
+        write_rep(av, eq, 0, dd, {}, [f"- {msg}"])
+        return
+
+    new_sym, pct24, vol24, rhythm = pick
+    locked_coin = {
+        "symbol": new_sym,
+        "locked_at": now_wib(),
+        "loss_streak": 0,
+    }
+    state["locked_coin"] = locked_coin
+    save_state(state)
+    print(
+        f"[LOCK KOIN BARU] {new_sym} (24j: {pct24:+.2f}%, Vol: ${vol24/1e6:.2f}M, "
+        f"ATR 5m: {rhythm['atr_pct']*100:.2f}%, Ritme Gelombang: {rhythm['avg_wave_candles']:.0f} candle)"
+    )
+
+    still_wild, sig, note = analyze_locked_coin(new_sym, state)
+    if sig:
+        open_pos(sig, av, contracts, state)
     else:
-        print("[HOLD] Belum ada sinyal scalping 5m. Pantauan teratas:")
-        for line in radar[:3]:
-            print(line)
+        print(f"[PANTAU AWAL] {new_sym}: {note}")
 
-    write_rep(av, eq, len(get_positions()), dd, radar)
+    write_rep(av, eq, len(get_positions()), dd, locked_coin, [f"- {new_sym}: {note}"])
 
 
 if __name__ == "__main__":
