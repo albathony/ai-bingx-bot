@@ -1,12 +1,12 @@
 ==========================================
-   LAPORAN BOT SCALPING 5M (DINAMIS ATR)  
+  LAPORAN BOT SCALPING 5M (LOCK+TRAILING) 
 ==========================================
-UPDATE TERAKHIR : 2026-12-22 13:05:52 WIB
+UPDATE TERAKHIR : 2026-12-22 13:10:50 WIB
 Saldo Tersedia  : 0.2657 USDT
-Ekuitas Saat Ini: 5.4541 USDT
+Ekuitas Saat Ini: 5.4602 USDT
 Perubahan Harian: +0.00%
 Slot Aktif      : 1/1 (Max 95% x 3x | Risk 4%)
-Target Dinamis  : SL 1.0%-3.5% (2.2x ATR) | TP 1.8x SL + Fee
+Proteksi Profit : Lock Fee +1.0% | Trail Aktif +1.2% (0.9% -> 0.5%)
 3 Kandidat Teratas:
 - Sedang mengawal posisi aktif: PUMP-USDT
 ==========================================
