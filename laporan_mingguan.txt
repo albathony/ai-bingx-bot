@@ -1,12 +1,12 @@
 ==========================================
   LAPORAN BOT FINAL 15M (1-CANDLE JEJAK)  
 ==========================================
-UPDATE TERAKHIR : 2026-12-23 04:46:09 WIB
-Koin Terkunci   : LONGXIA-USDT (SL Beruntun: 0/2)
-Saldo Tersedia  : 2.4464 USDT
-Ekuitas Saat Ini: 2.4464 USDT
+UPDATE TERAKHIR : 2026-12-23 04:50:45 WIB
+Koin Terkunci   : Belum ada (Mencari koin liar aktif) (SL Beruntun: 0/2)
+Saldo Tersedia  : 1.5866 USDT
+Ekuitas Saat Ini: 2.4896 USDT
 Perubahan Harian: +0.00%
 Slot Aktif      : 1/1 (Max 95% x 3x | Risk 4%)
 Status 15m & Analisis Jejak:
-- LONGXIA-USDT: ENTRY LONG (1-candle [H] terbukti LONG (12/21x = 57%, avg +4.5%)) | SL 4.20% | AKTIF AYUNAN NAIK-TURUN EKSTREM (Rentang 24.5% / 6j) | Lebar 15m/1j: 5.50%/5.72%
+- Mengawal posisi aktif di LONGXIA-USDT
 ==========================================
