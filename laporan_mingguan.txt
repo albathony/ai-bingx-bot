@@ -1,7 +1,7 @@
 ==========================================
   LAPORAN BOT FINAL 15M (1-CANDLE JEJAK)  
 ==========================================
-UPDATE TERAKHIR : 2026-12-22 20:50:57 WIB
+UPDATE TERAKHIR : 2026-12-22 20:55:53 WIB
 Koin Terkunci   : HOME-USDT (SL Beruntun: 0/2)
 Saldo Tersedia  : 6.9111 USDT
 Ekuitas Saat Ini: 6.9111 USDT
