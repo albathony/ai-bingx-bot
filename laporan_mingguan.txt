@@ -1,12 +1,12 @@
 ==========================================
   LAPORAN BOT FINAL (ARUS + JEJAK POLA)  
 ==========================================
-UPDATE TERAKHIR : 2026-12-22 19:05:50 WIB
-Koin Terkunci   : BTW-USDT (SL Beruntun: 0/2)
+UPDATE TERAKHIR : 2026-12-22 19:10:55 WIB
+Koin Terkunci   : BMT-USDT (SL Beruntun: 0/2)
 Saldo Tersedia  : 6.3833 USDT
 Ekuitas Saat Ini: 6.3833 USDT
 Perubahan Harian: +0.00%
 Slot Aktif      : 0/1 (Max 95% x 3x | Risk 4%)
 Status Real-Time & Analisis Pola:
-- BTW-USDT: scan pola: pola [M+-H-EA] belum punya jejak 2j terakhir | AKTIF AYUNAN NAIK-TURUN EKSTREM (Rentang 8.4% / 3j) | Ayunan 15m/30m: 1.58%/1.52%
+- BMT-USDT: scan pola: pola [M-M+-M+] belum punya jejak 2j terakhir | AKTIF AYUNAN NAIK-TURUN EKSTREM (Rentang 15.7% / 3j) | Ayunan 15m/30m: 3.61%/3.30%
 ==========================================
