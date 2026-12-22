@@ -1,9 +1,9 @@
 ==========================================
    LAPORAN BOT SCALPING 5M (DINAMIS ATR)  
 ==========================================
-UPDATE TERAKHIR : 2026-12-22 12:05:50 WIB
+UPDATE TERAKHIR : 2026-12-22 12:10:52 WIB
 Saldo Tersedia  : 0.0046 USDT
-Ekuitas Saat Ini: 4.6648 USDT
+Ekuitas Saat Ini: 4.5379 USDT
 Perubahan Harian: +0.00%
 Slot Aktif      : 1/1 (Max 95% x 3x | Risk 4%)
 Target Dinamis  : SL 1.0%-3.5% (2.2x ATR) | TP 1.8x SL + Fee
