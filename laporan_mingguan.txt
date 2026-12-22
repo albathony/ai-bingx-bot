@@ -1,12 +1,12 @@
 ==========================================
   LAPORAN BOT FINAL 15M (1-CANDLE JEJAK)  
 ==========================================
-UPDATE TERAKHIR : 2026-12-23 01:11:03 WIB
-Koin Terkunci   : Belum ada (Mencari koin liar aktif) (SL Beruntun: 0/2)
-Saldo Tersedia  : 0.0145 USDT
-Ekuitas Saat Ini: 5.9170 USDT
+UPDATE TERAKHIR : 2026-12-23 01:15:50 WIB
+Koin Terkunci   : BTW-USDT (SL Beruntun: 0/2)
+Saldo Tersedia  : 6.1123 USDT
+Ekuitas Saat Ini: 6.1123 USDT
 Perubahan Harian: +0.00%
-Slot Aktif      : 1/1 (Max 95% x 3x | Risk 4%)
+Slot Aktif      : 0/1 (Max 95% x 3x | Risk 4%)
 Status 15m & Analisis Jejak:
-- Mengawal posisi aktif di MIRANETWORK-USDT
+- BTW-USDT: analisa 15m: candle [H] belum konsisten (3L/6S dari 11x) | AKTIF AYUNAN NAIK-TURUN EKSTREM (Rentang 26.2% / 6j) | Lebar 15m/1j: 5.38%/4.16%
 ==========================================
