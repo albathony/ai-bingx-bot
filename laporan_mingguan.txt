@@ -1,10 +1,10 @@
 ==========================================
   LAPORAN BOT FINAL 15M (1-CANDLE JEJAK)  
 ==========================================
-UPDATE TERAKHIR : 2026-12-23 07:31:03 WIB
+UPDATE TERAKHIR : 2026-12-23 07:35:50 WIB
 Koin Terkunci   : Belum ada (Mencari koin liar aktif) (SL Beruntun: 0/2)
 Saldo Tersedia  : 0.0033 USDT
-Ekuitas Saat Ini: 2.8412 USDT
+Ekuitas Saat Ini: 2.8465 USDT
 Perubahan Harian: +0.00%
 Slot Aktif      : 1/1 (Max 95% x 3x | Risk 4%)
 Status 15m & Analisis Jejak:
