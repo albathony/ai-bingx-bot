@@ -1,7 +1,7 @@
 ==========================================
   LAPORAN BOT FINAL 15M (1-CANDLE JEJAK)  
 ==========================================
-UPDATE TERAKHIR : 2026-12-23 20:45:57 WIB
+UPDATE TERAKHIR : 2026-12-23 20:50:59 WIB
 Koin Terkunci   : BTW-USDT (SL Beruntun: 0/2)
 Saldo Tersedia  : 5.0836 USDT
 Ekuitas Saat Ini: 5.0836 USDT
