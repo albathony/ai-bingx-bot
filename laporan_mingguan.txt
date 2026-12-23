@@ -1,12 +1,12 @@
 ==========================================
   LAPORAN BOT FINAL 15M (1-CANDLE JEJAK)  
 ==========================================
-UPDATE TERAKHIR : 2026-12-24 05:31:08 WIB
-Koin Terkunci   : Q-USDT (SL Beruntun: 0/2)
+UPDATE TERAKHIR : 2026-12-24 05:35:49 WIB
+Koin Terkunci   : BTW-USDT (SL Beruntun: 0/2)
 Saldo Tersedia  : 4.7846 USDT
 Ekuitas Saat Ini: 4.7846 USDT
 Perubahan Harian: +0.00%
 Slot Aktif      : 0/1 (Max 95% x 3x | Risk 4%)
 Status 15m & Analisis Jejak:
-- Q-USDT: tunggu candle 15m solid (body 41%, vol 1.4x) | AKTIF NAIK TERUS EKSTREM (+15.3% / 3j) | Lebar 15m/1j: 3.85%/4.77%
+- BTW-USDT: analisa 15m: candle [EA] belum konsisten (8L/6S dari 16x) | AKTIF AYUNAN NAIK-TURUN EKSTREM (Rentang 68.0% / 6j) | Lebar 15m/1j: 10.45%/7.67%
 ==========================================
