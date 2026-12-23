@@ -1,12 +1,12 @@
 ==========================================
   LAPORAN BOT FINAL 15M (1-CANDLE JEJAK)  
 ==========================================
-UPDATE TERAKHIR : 2026-12-24 03:45:58 WIB
+UPDATE TERAKHIR : 2026-12-24 03:51:00 WIB
 Koin Terkunci   : PUMP-USDT (SL Beruntun: 0/2)
 Saldo Tersedia  : 4.7846 USDT
 Ekuitas Saat Ini: 4.7846 USDT
 Perubahan Harian: +0.00%
 Slot Aktif      : 0/1 (Max 95% x 3x | Risk 4%)
 Status 15m & Analisis Jejak:
-- PUMP-USDT: tunggu candle 15m solid (body 3%, vol 1.2x) | AKTIF NAIK TERUS EKSTREM (+7.2% / 3j) | Lebar 15m/1j: 2.56%/2.88%
+- PUMP-USDT: tunggu candle 15m solid (body 3%, vol 1.2x) | AKTIF NAIK TERUS EKSTREM (+6.9% / 3j) | Lebar 15m/1j: 2.56%/2.88%
 ==========================================
