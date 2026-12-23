@@ -1,12 +1,12 @@
 ==========================================
   LAPORAN BOT FINAL 15M (1-CANDLE JEJAK)  
 ==========================================
-UPDATE TERAKHIR : 2026-12-23 20:16:06 WIB
-Koin Terkunci   : HOME-USDT (SL Beruntun: 0/2)
-Saldo Tersedia  : 5.1332 USDT
-Ekuitas Saat Ini: 5.1332 USDT
+UPDATE TERAKHIR : 2026-12-23 20:20:57 WIB
+Koin Terkunci   : Belum ada (Mencari koin liar aktif) (SL Beruntun: 0/2)
+Saldo Tersedia  : 3.3287 USDT
+Ekuitas Saat Ini: 5.0941 USDT
 Perubahan Harian: +0.00%
 Slot Aktif      : 1/1 (Max 95% x 3x | Risk 4%)
 Status 15m & Analisis Jejak:
-- HOME-USDT: ENTRY SHORT (1-candle [H+] terbukti SHORT (3/5x = 60%, avg -3.6%)) | SL 4.20% | AKTIF AYUNAN NAIK-TURUN EKSTREM (Rentang 15.9% / 6j) | Lebar 15m/1j: 3.84%/3.79%
+- Mengawal posisi aktif di HOME-USDT
 ==========================================
