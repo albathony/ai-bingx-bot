@@ -1,12 +1,12 @@
 ==========================================
   LAPORAN BOT FINAL 15M (1-CANDLE JEJAK)  
 ==========================================
-UPDATE TERAKHIR : 2026-12-23 07:01:19 WIB
-Koin Terkunci   : Belum ada (Mencari koin liar aktif) (SL Beruntun: 0/2)
-Saldo Tersedia  : 1.6461 USDT
-Ekuitas Saat Ini: 2.5986 USDT
+UPDATE TERAKHIR : 2026-12-23 07:05:50 WIB
+Koin Terkunci   : STRK-USDT (SL Beruntun: 0/2)
+Saldo Tersedia  : 2.5521 USDT
+Ekuitas Saat Ini: 2.5521 USDT
 Perubahan Harian: +0.00%
-Slot Aktif      : 1/1 (Max 95% x 3x | Risk 4%)
+Slot Aktif      : 0/1 (Max 95% x 3x | Risk 4%)
 Status 15m & Analisis Jejak:
-- Mengawal posisi aktif di SKYAI-USDT
+- STRK-USDT: tunggu candle 15m solid (body 87%, vol 0.8x) | AKTIF NAIK TERUS EKSTREM (+8.9% / 3j) | Lebar 15m/1j: 1.88%/3.23%
 ==========================================
