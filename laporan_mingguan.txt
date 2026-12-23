@@ -1,12 +1,12 @@
 ==========================================
   LAPORAN BOT FINAL 15M (1-CANDLE JEJAK)  
 ==========================================
-UPDATE TERAKHIR : 2026-12-23 21:46:08 WIB
-Koin Terkunci   : TOWNS-USDT (SL Beruntun: 0/2)
-Saldo Tersedia  : 6.0935 USDT
-Ekuitas Saat Ini: 6.0935 USDT
+UPDATE TERAKHIR : 2026-12-23 21:50:59 WIB
+Koin Terkunci   : Belum ada (Mencari koin liar aktif) (SL Beruntun: 0/2)
+Saldo Tersedia  : 0.0021 USDT
+Ekuitas Saat Ini: 5.4384 USDT
 Perubahan Harian: +0.00%
-Slot Aktif      : 0/1 (Max 95% x 3x | Risk 4%)
+Slot Aktif      : 1/1 (Max 95% x 3x | Risk 4%)
 Status 15m & Analisis Jejak:
-- TOWNS-USDT: analisa 15m: candle [H] belum konsisten (7L/8S dari 19x) | AKTIF AYUNAN NAIK-TURUN EKSTREM (Rentang 17.6% / 6j) | Lebar 15m/1j: 4.72%/3.80%
+- Mengawal posisi aktif di HOME-USDT
 ==========================================
