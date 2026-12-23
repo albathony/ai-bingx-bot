@@ -1,12 +1,12 @@
 ==========================================
   LAPORAN BOT FINAL 15M (1-CANDLE JEJAK)  
 ==========================================
-UPDATE TERAKHIR : 2026-12-23 19:41:05 WIB
-Koin Terkunci   : Belum ada (Mencari koin liar aktif) (SL Beruntun: 0/2)
-Saldo Tersedia  : 0.0025 USDT
-Ekuitas Saat Ini: 5.5228 USDT
+UPDATE TERAKHIR : 2026-12-23 19:45:54 WIB
+Koin Terkunci   : RIVER-USDT (SL Beruntun: 0/2)
+Saldo Tersedia  : 5.4893 USDT
+Ekuitas Saat Ini: 5.4893 USDT
 Perubahan Harian: +0.00%
-Slot Aktif      : 1/1 (Max 95% x 3x | Risk 4%)
+Slot Aktif      : 0/1 (Max 95% x 3x | Risk 4%)
 Status 15m & Analisis Jejak:
-- Mengawal posisi aktif di RIVER-USDT
+- RIVER-USDT: tunggu candle 15m solid (body 10%, vol 2.2x) | AKTIF NAIK TERUS EKSTREM (+13.0% / 3j) | Lebar 15m/1j: 2.47%/2.98%
 ==========================================
