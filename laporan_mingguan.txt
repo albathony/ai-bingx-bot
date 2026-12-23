@@ -1,12 +1,12 @@
 ==========================================
   LAPORAN BOT FINAL 15M (1-CANDLE JEJAK)  
 ==========================================
-UPDATE TERAKHIR : 2026-12-23 21:10:57 WIB
-Koin Terkunci   : RIVER-USDT (SL Beruntun: 0/2)
+UPDATE TERAKHIR : 2026-12-23 21:16:03 WIB
+Koin Terkunci   : SKYAI-USDT (SL Beruntun: 0/2)
 Saldo Tersedia  : 5.4212 USDT
 Ekuitas Saat Ini: 5.4212 USDT
 Perubahan Harian: +0.00%
-Slot Aktif      : 0/1 (Max 95% x 3x | Risk 4%)
+Slot Aktif      : 1/1 (Max 95% x 3x | Risk 4%)
 Status 15m & Analisis Jejak:
-- RIVER-USDT: analisa 15m: candle [M+] belum konsisten (1L/0S dari 3x) | AKTIF AYUNAN NAIK-TURUN EKSTREM (Rentang 22.0% / 6j) | Lebar 15m/1j: 6.76%/4.53%
+- SKYAI-USDT: ENTRY SHORT (1-candle [H+] terbukti SHORT (2/3x = 67%, avg -10.4%)) | SL 4.20% | AKTIF AYUNAN NAIK-TURUN EKSTREM (Rentang 24.0% / 6j) | Lebar 15m/1j: 7.56%/4.57%
 ==========================================
