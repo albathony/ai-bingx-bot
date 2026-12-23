@@ -1,12 +1,12 @@
 ==========================================
   LAPORAN BOT FINAL 15M (1-CANDLE JEJAK)  
 ==========================================
-UPDATE TERAKHIR : 2026-12-23 19:15:51 WIB
-Koin Terkunci   : Belum ada (Mencari koin liar aktif) (SL Beruntun: 0/2)
-Saldo Tersedia  : 3.4354 USDT
-Ekuitas Saat Ini: 5.4138 USDT
+UPDATE TERAKHIR : 2026-12-23 19:20:58 WIB
+Koin Terkunci   : WLFI-USDT (SL Beruntun: 0/2)
+Saldo Tersedia  : 5.4310 USDT
+Ekuitas Saat Ini: 5.4310 USDT
 Perubahan Harian: +0.00%
-Slot Aktif      : 1/1 (Max 95% x 3x | Risk 4%)
+Slot Aktif      : 0/1 (Max 95% x 3x | Risk 4%)
 Status 15m & Analisis Jejak:
-- Mengawal posisi aktif di INIT-USDT
+- WLFI-USDT: analisa 15m: candle [EA] belum konsisten (0L/0S dari 11x) | AKTIF AYUNAN NAIK-TURUN EKSTREM (Rentang 16.0% / 6j) | Lebar 15m/1j: 3.28%/4.00%
 ==========================================
