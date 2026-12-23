@@ -1,12 +1,12 @@
 ==========================================
   LAPORAN BOT FINAL 15M (1-CANDLE JEJAK)  
 ==========================================
-UPDATE TERAKHIR : 2026-12-24 04:46:09 WIB
+UPDATE TERAKHIR : 2026-12-24 04:51:00 WIB
 Koin Terkunci   : Q-USDT (SL Beruntun: 0/2)
 Saldo Tersedia  : 4.7846 USDT
 Ekuitas Saat Ini: 4.7846 USDT
 Perubahan Harian: +0.00%
 Slot Aktif      : 0/1 (Max 95% x 3x | Risk 4%)
 Status 15m & Analisis Jejak:
-- Q-USDT: mengawal arus ONE_WAY_UP (RSI 84.1) | AKTIF NAIK TERUS EKSTREM (+26.5% / 3j) | Lebar 15m/1j: 4.41%/4.21%
+- Q-USDT: mengawal arus ONE_WAY_UP (RSI 84.1) | AKTIF NAIK TERUS EKSTREM (+26.7% / 3j) | Lebar 15m/1j: 4.41%/4.21%
 ==========================================
