@@ -5,7 +5,7 @@ import pandas as pd
 import numpy as np
 
 # ==========================================================
-# 1. KONFIGURASI UTAMA (FINAL & ANTI-RATE LIMIT)
+# 1. KONFIGURASI UTAMA (FINAL v3 - CACHE DATA & ANTI-LIMIT)
 # ==========================================================
 API_KEY = os.getenv("BINGX_API_KEY", "MASUKKAN_API_KEY_ANDA")
 SECRET_KEY = os.getenv("BINGX_SECRET_KEY", "MASUKKAN_SECRET_KEY_ANDA")
@@ -23,7 +23,6 @@ TP_GERGAJI_ROI_PCT = 0.165       # TP Tetap +16.5% ROI (bersih ~16% setelah fee)
 TRAILING_ACTIVATION_ROI = 0.195  # Aktif di +19.5% ROI (+3.9% gerak harga)
 TRAILING_CALLBACK_RATE = 0.60    # Callback 0.60% gerak harga (= 3.0% ROI di lev 5x)
 
-# Awalan kontrak non-kripto di BingX (Indeks Saham, Forex, Komoditas) yang harus dilewati
 EXCLUDED_PREFIXES = ("NCS", "NCFX", "NCSI", "NCCO", "NCM", "XAU", "XAG")
 
 # ==========================================================
@@ -33,12 +32,15 @@ exchange = ccxt.bingx({
     "apiKey": API_KEY,
     "secret": SECRET_KEY,
     "enableRateLimit": True,
-    "rateLimit": 250,  # Jeda minimal 250ms antar request di level ccxt
+    "rateLimit": 300,
     "options": {
         "defaultType": "swap",
         "hedged": True,
     },
 })
+
+# Cache memori sementara agar data candle tidak ditarik berulang-ulang di Tahap 1, 2, 3
+OHLCV_CACHE = {}
 
 # ==========================================================
 # 3. FUNGSI INDIKATOR TEKNIKAL
@@ -47,7 +49,6 @@ def add_indicators(df):
     df["ema20"] = df["close"].ewm(span=20, adjust=False).mean()
     df["ema50"] = df["close"].ewm(span=50, adjust=False).mean()
 
-    # Bollinger Bands (20, 2) & Donchian Channel (20)
     df["bb_mid"] = df["close"].rolling(20).mean()
     df["bb_std"] = df["close"].rolling(20).std()
     df["bb_upper"] = df["bb_mid"] + (2 * df["bb_std"])
@@ -55,14 +56,12 @@ def add_indicators(df):
     df["dc_high"] = df["high"].rolling(20).max()
     df["dc_low"] = df["low"].rolling(20).min()
 
-    # RSI 14
     delta = df["close"].diff()
     gain = (delta.where(delta > 0, 0)).rolling(14).mean()
     loss = (-delta.where(delta < 0, 0)).rolling(14).mean()
     rs = gain / loss.replace(0, np.nan)
     df["rsi"] = 100 - (100 / (1 + rs))
 
-    # ADX 14
     high_low = df["high"] - df["low"]
     high_close = np.abs(df["high"] - df["close"].shift())
     low_close = np.abs(df["low"] - df["close"].shift())
@@ -83,7 +82,7 @@ def add_indicators(df):
     return df
 
 # ==========================================================
-# 4. PEMINDAI KOIN KRIPTO MURNI (VOLUME TERKECIL > 1M USDT)
+# 4. PEMINDAI KOIN & PENGAMBIL DATA DENGAN CACHE
 # ==========================================================
 def get_sorted_symbols():
     tickers = exchange.fetch_tickers()
@@ -104,19 +103,32 @@ def get_sorted_symbols():
     valid_coins.sort(key=lambda x: x[1])
     return [c[0] for c in valid_coins]
 
-def safe_fetch_ohlcv(symbol, timeframe, limit=70):
-    """Mengambil data candle dengan jeda aman & auto-retry jika kena limit."""
+def get_df_cached(symbol, timeframe, limit=70):
+    """Menarik data candle sekali saja dan menyimpannya di memori agar hemat kuota API."""
+    key = (symbol, timeframe)
+    if key in OHLCV_CACHE:
+        return OHLCV_CACHE[key]
+
     for attempt in range(2):
         try:
-            time.sleep(0.35)
-            return exchange.fetch_ohlcv(symbol, timeframe=timeframe, limit=limit)
+            time.sleep(0.4)
+            ohlcv = exchange.fetch_ohlcv(symbol, timeframe=timeframe, limit=limit)
+            if not ohlcv or len(ohlcv) < 55:
+                OHLCV_CACHE[key] = None
+                return None
+            df = add_indicators(pd.DataFrame(ohlcv, columns=["ts", "open", "high", "low", "close", "volume"]))
+            OHLCV_CACHE[key] = df
+            return df
         except Exception as e:
-            if "100410" in str(e) or "Too many requests" in str(e):
-                print(f"Rate limit terdeteksi di {symbol}, jeda 5 detik...")
-                time.sleep(5)
+            err_msg = str(e)
+            if "100410" in err_msg or "Too many requests" in err_msg:
+                print(f"Rate limit di {symbol}, jeda 4 detik...")
+                time.sleep(4)
             else:
-                raise e
-    return []
+                OHLCV_CACHE[key] = None
+                return None
+    OHLCV_CACHE[key] = None
+    return None
 
 def get_active_symbols_and_cleanup():
     positions = exchange.fetch_positions()
@@ -156,33 +168,35 @@ def get_active_symbols_and_cleanup():
 # ==========================================================
 def check_and_execute_strategy_1(symbol, margin_per_slot, wide_mode=False):
     market = exchange.market(symbol)
+    if not market:
+        return False
     min_notional = float((market.get("limits") or {}).get("cost", {}).get("min") or 5.0)
     if (margin_per_slot * LEVERAGE) < min_notional:
         return False
 
-    # Hemat API: Cek 15m dulu! Jika tren 15m tidak cocok, tidak perlu tarik data 5m
-    ohlcv_15m = safe_fetch_ohlcv(symbol, timeframe="15m", limit=70)
-    if len(ohlcv_15m) < 60:
+    df15 = get_df_cached(symbol, "15m", limit=70)
+    if df15 is None or len(df15) < 55:
         return False
 
-    df15 = add_indicators(pd.DataFrame(ohlcv_15m, columns=["ts", "open", "high", "low", "close", "volume"]))
     c15 = df15.iloc[-2]
-    adx_min = 20 if wide_mode else 25
+    if pd.isna(c15["adx"]) or pd.isna(c15["ema50"]):
+        return False
 
+    adx_min = 20 if wide_mode else 25
     trend_up = (c15["close"] > c15["ema20"] > c15["ema50"]) and (c15["adx"] >= adx_min)
     trend_down = (c15["close"] < c15["ema20"] < c15["ema50"]) and (c15["adx"] >= adx_min)
 
     if not trend_up and not trend_down:
         return False
 
-    # Baru tarik data 5m jika tren 15m sudah terkonfirmasi
-    ohlcv_5m = safe_fetch_ohlcv(symbol, timeframe="5m", limit=70)
-    if len(ohlcv_5m) < 60:
+    df5 = get_df_cached(symbol, "5m", limit=70)
+    if df5 is None or len(df5) < 55:
         return False
 
-    df5 = add_indicators(pd.DataFrame(ohlcv_5m, columns=["ts", "open", "high", "low", "close", "volume"]))
     c5 = df5.iloc[-2]
     prev5 = df5.iloc[-3]
+    if pd.isna(c5["rsi"]) or pd.isna(c5["vol_ma20"]):
+        return False
 
     vol_mult = 1.25 if wide_mode else 1.50
     strong_volume = c5["volume"] > (c5["vol_ma20"] * vol_mult)
@@ -209,7 +223,10 @@ def check_and_execute_strategy_1(symbol, margin_per_slot, wide_mode=False):
 
     exchange.set_leverage(LEVERAGE, symbol, params={"side": pos_side})
     time.sleep(0.2)
-    entry_price = float(exchange.fetch_ticker(symbol)["last"])
+    ticker = exchange.fetch_ticker(symbol)
+    if not ticker or not ticker.get("last"):
+        return False
+    entry_price = float(ticker["last"])
     amount = float(exchange.amount_to_precision(symbol, (margin_per_slot * LEVERAGE) / entry_price))
     if amount <= 0:
         return False
@@ -259,24 +276,26 @@ def check_and_execute_strategy_1(symbol, margin_per_slot, wide_mode=False):
 def check_and_execute_strategy_2_gergaji(symbol, margin_per_slot):
     margin_per_side = margin_per_slot / 2
     market = exchange.market(symbol)
+    if not market:
+        return False
     min_notional = float((market.get("limits") or {}).get("cost", {}).get("min") or 5.0)
     if (margin_per_side * LEVERAGE) < min_notional:
         return False
 
-    ohlcv = safe_fetch_ohlcv(symbol, timeframe="15m", limit=50)
-    if len(ohlcv) < 40:
+    df = get_df_cached(symbol, "15m", limit=70)
+    if df is None or len(df) < 55:
         return False
 
-    df = add_indicators(pd.DataFrame(ohlcv, columns=["ts", "open", "high", "low", "close", "volume"]))
     last = df.iloc[-2]
-
-    if last["adx"] >= 20:
+    if pd.isna(last["adx"]) or pd.isna(last["bb_upper"]) or last["adx"] >= 20:
         return False
 
     atap = (last["bb_upper"] + last["dc_high"]) / 2
     lantai = (last["bb_lower"] + last["dc_low"]) / 2
-    lebar_lorong_pct = (atap - lantai) / lantai
+    if lantai <= 0 or atap <= lantai:
+        return False
 
+    lebar_lorong_pct = (atap - lantai) / lantai
     if not (0.048 <= lebar_lorong_pct <= 0.10):
         return False
 
@@ -365,7 +384,6 @@ def run_bot():
 
     entries_made = 0
 
-    # TAHAP 1: Strategi 1 Mode Selektif (Top 50 koin terkecil/lincah)
     for sym in symbols[:50]:
         if entries_made >= slots_available or usdt_free < margin_per_slot:
             break
@@ -379,7 +397,6 @@ def run_bot():
         except Exception as e:
             print(f"Skip {sym} (Tahap 1): {e}")
 
-    # TAHAP 2: Perlebar pemindaian Strategi 1 jika Tahap 1 sepi
     if entries_made == 0 and slots_available > 0:
         print("Tahap 1 sepi sinyal -> Memperlebar pemindaian Strategi 1...")
         for sym in symbols:
@@ -395,10 +412,9 @@ def run_bot():
             except Exception as e:
                 print(f"Skip {sym} (Tahap 2): {e}")
 
-    # TAHAP 3: Strategi 2 (Koin Gergaji Atap & Lantai) jika pasar datar
     if entries_made == 0 and slots_available > 0:
         print("Pasar sideways -> Memindai Koin Gergaji (Strategi 2)...")
-        for sym in symbols[:80]:
+        for sym in symbols[:94]:
             if entries_made >= slots_available or usdt_free < margin_per_slot:
                 break
             if sym in active_symbols:
