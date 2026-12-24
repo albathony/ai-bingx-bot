@@ -1,10 +1,11 @@
 import os
+import time
 import ccxt
 import pandas as pd
 import numpy as np
 
 # ==========================================================
-# 1. KONFIGURASI UTAMA (FINAL & ANTI-BREAK-EVEN FEE)
+# 1. KONFIGURASI UTAMA (FINAL & ANTI-RATE LIMIT)
 # ==========================================================
 API_KEY = os.getenv("BINGX_API_KEY", "MASUKKAN_API_KEY_ANDA")
 SECRET_KEY = os.getenv("BINGX_SECRET_KEY", "MASUKKAN_SECRET_KEY_ANDA")
@@ -21,15 +22,18 @@ TP_GERGAJI_ROI_PCT = 0.165       # TP Tetap +16.5% ROI (bersih ~16% setelah fee)
 # Strategi 1: Trailing baru aktif setelah profit besar, lantai bersih terkunci di +16% ROI
 TRAILING_ACTIVATION_ROI = 0.195  # Aktif di +19.5% ROI (+3.9% gerak harga)
 TRAILING_CALLBACK_RATE = 0.60    # Callback 0.60% gerak harga (= 3.0% ROI di lev 5x)
-                                 # Lantai bawah = 19.5% - 3.0% - ~0.5% fee = +16% ROI bersih!
+
+# Awalan kontrak non-kripto di BingX (Indeks Saham, Forex, Komoditas) yang harus dilewati
+EXCLUDED_PREFIXES = ("NCS", "NCFX", "NCSI", "NCCO", "NCM", "XAU", "XAG")
 
 # ==========================================================
-# 2. INISIALISASI EXCHANGE BINGX (HEDGE MODE)
+# 2. INISIALISASI EXCHANGE BINGX (HEDGE MODE + RATE LIMIT)
 # ==========================================================
 exchange = ccxt.bingx({
     "apiKey": API_KEY,
     "secret": SECRET_KEY,
     "enableRateLimit": True,
+    "rateLimit": 250,  # Jeda minimal 250ms antar request di level ccxt
     "options": {
         "defaultType": "swap",
         "hedged": True,
@@ -79,7 +83,7 @@ def add_indicators(df):
     return df
 
 # ==========================================================
-# 4. PEMINDAI KOIN (DARI VOLUME TERKECIL > 1M USDT)
+# 4. PEMINDAI KOIN KRIPTO MURNI (VOLUME TERKECIL > 1M USDT)
 # ==========================================================
 def get_sorted_symbols():
     tickers = exchange.fetch_tickers()
@@ -88,6 +92,11 @@ def get_sorted_symbols():
     for symbol, data in tickers.items():
         if not symbol.endswith(":USDT"):
             continue
+
+        base_coin = symbol.split("/")[0].upper()
+        if base_coin.startswith(EXCLUDED_PREFIXES):
+            continue
+
         vol = float(data.get("quoteVolume") or 0)
         if vol >= MIN_VOLUME_USDT:
             valid_coins.append((symbol, vol))
@@ -95,8 +104,23 @@ def get_sorted_symbols():
     valid_coins.sort(key=lambda x: x[1])
     return [c[0] for c in valid_coins]
 
+def safe_fetch_ohlcv(symbol, timeframe, limit=70):
+    """Mengambil data candle dengan jeda aman & auto-retry jika kena limit."""
+    for attempt in range(2):
+        try:
+            time.sleep(0.35)
+            return exchange.fetch_ohlcv(symbol, timeframe=timeframe, limit=limit)
+        except Exception as e:
+            if "100410" in str(e) or "Too many requests" in str(e):
+                print(f"Rate limit terdeteksi di {symbol}, jeda 5 detik...")
+                time.sleep(5)
+            else:
+                raise e
+    return []
+
 def get_active_symbols_and_cleanup():
     positions = exchange.fetch_positions()
+    time.sleep(0.3)
     open_orders = exchange.fetch_open_orders()
 
     active_symbols = set()
@@ -136,30 +160,37 @@ def check_and_execute_strategy_1(symbol, margin_per_slot, wide_mode=False):
     if (margin_per_slot * LEVERAGE) < min_notional:
         return False
 
-    ohlcv_15m = exchange.fetch_ohlcv(symbol, timeframe="15m", limit=80)
-    ohlcv_5m = exchange.fetch_ohlcv(symbol, timeframe="5m", limit=80)
-    if len(ohlcv_15m) < 60 or len(ohlcv_5m) < 60:
+    # Hemat API: Cek 15m dulu! Jika tren 15m tidak cocok, tidak perlu tarik data 5m
+    ohlcv_15m = safe_fetch_ohlcv(symbol, timeframe="15m", limit=70)
+    if len(ohlcv_15m) < 60:
         return False
 
     df15 = add_indicators(pd.DataFrame(ohlcv_15m, columns=["ts", "open", "high", "low", "close", "volume"]))
-    df5 = add_indicators(pd.DataFrame(ohlcv_5m, columns=["ts", "open", "high", "low", "close", "volume"]))
-
     c15 = df15.iloc[-2]
+    adx_min = 20 if wide_mode else 25
+
+    trend_up = (c15["close"] > c15["ema20"] > c15["ema50"]) and (c15["adx"] >= adx_min)
+    trend_down = (c15["close"] < c15["ema20"] < c15["ema50"]) and (c15["adx"] >= adx_min)
+
+    if not trend_up and not trend_down:
+        return False
+
+    # Baru tarik data 5m jika tren 15m sudah terkonfirmasi
+    ohlcv_5m = safe_fetch_ohlcv(symbol, timeframe="5m", limit=70)
+    if len(ohlcv_5m) < 60:
+        return False
+
+    df5 = add_indicators(pd.DataFrame(ohlcv_5m, columns=["ts", "open", "high", "low", "close", "volume"]))
     c5 = df5.iloc[-2]
     prev5 = df5.iloc[-3]
 
-    adx_min = 20 if wide_mode else 25
     vol_mult = 1.25 if wide_mode else 1.50
     strong_volume = c5["volume"] > (c5["vol_ma20"] * vol_mult)
 
-    # Sinyal LONG (Wajib ada dorongan volume agar tidak terjebak fakeout)
-    trend_up = (c15["close"] > c15["ema20"] > c15["ema50"]) and (c15["adx"] >= adx_min)
     pullback_long = (prev5["low"] <= prev5["ema20"] * 1.003) and (c5["close"] > c5["ema20"]) and (c5["close"] > c5["open"])
     breakout_long = (c5["close"] > df5["high"].iloc[-12:-2].max())
     rsi_ok_long = 46 <= c5["rsi"] <= (70 if wide_mode else 66)
 
-    # Sinyal SHORT
-    trend_down = (c15["close"] < c15["ema20"] < c15["ema50"]) and (c15["adx"] >= adx_min)
     pullback_short = (prev5["high"] >= prev5["ema20"] * 0.997) and (c5["close"] < c5["ema20"]) and (c5["close"] < c5["open"])
     breakout_short = (c5["close"] < df5["low"].iloc[-12:-2].min())
     rsi_ok_short = (30 if wide_mode else 34) <= c5["rsi"] <= 54
@@ -177,6 +208,7 @@ def check_and_execute_strategy_1(symbol, margin_per_slot, wide_mode=False):
     close_side = "sell" if side == "buy" else "buy"
 
     exchange.set_leverage(LEVERAGE, symbol, params={"side": pos_side})
+    time.sleep(0.2)
     entry_price = float(exchange.fetch_ticker(symbol)["last"])
     amount = float(exchange.amount_to_precision(symbol, (margin_per_slot * LEVERAGE) / entry_price))
     if amount <= 0:
@@ -192,7 +224,6 @@ def check_and_execute_strategy_1(symbol, margin_per_slot, wide_mode=False):
         sl_price = float(exchange.price_to_precision(symbol, entry_price * (1 + sl_move)))
         act_price = float(exchange.price_to_precision(symbol, entry_price * (1 - act_move)))
 
-    # 1. Buka Posisi + SL Awal (-11% ROI)
     exchange.create_order(
         symbol=symbol,
         type="market",
@@ -203,8 +234,8 @@ def check_and_execute_strategy_1(symbol, margin_per_slot, wide_mode=False):
             "stopLoss": {"stopLossPrice": sl_price, "price": sl_price, "workingType": "MARK_PRICE"},
         },
     )
+    time.sleep(0.3)
 
-    # 2. Pasang Trailing Stop (Aktif +19.5% ROI, Callback 3% ROI -> Lantai bersih +16% ROI)
     exchange.create_order(
         symbol=symbol,
         type="TRAILING_STOP_MARKET",
@@ -232,7 +263,7 @@ def check_and_execute_strategy_2_gergaji(symbol, margin_per_slot):
     if (margin_per_side * LEVERAGE) < min_notional:
         return False
 
-    ohlcv = exchange.fetch_ohlcv(symbol, timeframe="15m", limit=60)
+    ohlcv = safe_fetch_ohlcv(symbol, timeframe="15m", limit=50)
     if len(ohlcv) < 40:
         return False
 
@@ -270,7 +301,9 @@ def check_and_execute_strategy_2_gergaji(symbol, margin_per_slot):
         return False
 
     exchange.set_leverage(LEVERAGE, symbol, params={"side": "LONG"})
+    time.sleep(0.2)
     exchange.set_leverage(LEVERAGE, symbol, params={"side": "SHORT"})
+    time.sleep(0.2)
 
     exchange.create_order(
         symbol=symbol,
@@ -284,6 +317,7 @@ def check_and_execute_strategy_2_gergaji(symbol, margin_per_slot):
             "stopLoss": {"stopLossPrice": buy_sl, "price": buy_sl, "workingType": "MARK_PRICE"},
         },
     )
+    time.sleep(0.3)
 
     exchange.create_order(
         symbol=symbol,
@@ -327,12 +361,12 @@ def run_bot():
         return
 
     symbols = get_sorted_symbols()
-    print(f"Total koin > 1M USDT ditemukan: {len(symbols)} (Diurutkan dari terkecil/lincah)")
+    print(f"Total koin KRIPTO > 1M USDT ditemukan: {len(symbols)} (Diurutkan dari terkecil/lincah)")
 
     entries_made = 0
 
-    # TAHAP 1: Strategi 1 Mode Selektif
-    for sym in symbols[:70]:
+    # TAHAP 1: Strategi 1 Mode Selektif (Top 50 koin terkecil/lincah)
+    for sym in symbols[:50]:
         if entries_made >= slots_available or usdt_free < margin_per_slot:
             break
         if sym in active_symbols:
@@ -364,7 +398,7 @@ def run_bot():
     # TAHAP 3: Strategi 2 (Koin Gergaji Atap & Lantai) jika pasar datar
     if entries_made == 0 and slots_available > 0:
         print("Pasar sideways -> Memindai Koin Gergaji (Strategi 2)...")
-        for sym in symbols[:100]:
+        for sym in symbols[:80]:
             if entries_made >= slots_available or usdt_free < margin_per_slot:
                 break
             if sym in active_symbols:
@@ -377,7 +411,7 @@ def run_bot():
             except Exception as e:
                 print(f"Skip {sym} (Tahap 3 Gergaji): {e}")
 
-    print(f"=== SIKLUS SELESAI | Transaksi Baru: {entries_made} ===")
+    print(f"=== SIKLUS SELESAI | Transaksi Baru Dibuka: {entries_made} ===")
 
 if __name__ == "__main__":
     run_bot()
