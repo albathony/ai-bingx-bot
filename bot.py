@@ -5,7 +5,7 @@ import pandas as pd
 import numpy as np
 
 # ==========================================================
-# 1. KONFIGURASI UTAMA (FINAL v6 - AUDIT API BINGX V2)
+# 1. KONFIGURASI UTAMA (FINAL v9 - HITUNG POTENSI DULU)
 # ==========================================================
 API_KEY = os.getenv("BINGX_API_KEY", "MASUKKAN_API_KEY_ANDA")
 SECRET_KEY = os.getenv("BINGX_SECRET_KEY", "MASUKKAN_SECRET_KEY_ANDA")
@@ -15,14 +15,13 @@ MARGIN_ALLOCATION = 0.20         # Alokasi 20% dari saldo per posisi
 MAX_ACTIVE_SLOTS = 3             # Maksimal 3 koin/posisi aktif bersamaan
 MIN_VOLUME_USDT = 1_000_000      # Minimal volume 24 jam > 1 Juta USDT
 
-# Manajemen Risiko & Pengunci Profit Bersih +16% ROI
-SL_ROI_PCT = 0.11                # Stop Loss -11% ROI (-2.2% gerak harga, tahan wick)
-TP_GERGAJI_ROI_PCT = 0.165       # TP Tetap +16.5% ROI (bersih ~16% setelah fee)
+# Aturan Hitungan Risiko vs Potensi Profit (Risk-to-Reward)
+MIN_SL_PRICE_PCT = 0.010         # Jarak SL minimal 1.0% gerak harga (-5% ROI di lev 5x)
+MAX_SL_PRICE_PCT = 0.022         # Jarak SL maksimal 2.2% gerak harga (-11% ROI di lev 5x)
+MIN_RR_RATIO = 1.60              # Wajib potensi ruang profit >= 1.6x jarak SL (jika kurang, LEWATI!)
 
-# Strategi 1: Trailing baru aktif setelah profit besar, lantai bersih terkunci di +16% ROI
-# BingX API v2 memakai format desimal untuk priceRate: 0.006 = 0.60% gerak harga (= 3.0% ROI di lev 5x)
-TRAILING_ACTIVATION_ROI = 0.195  # Aktif di +19.5% ROI (+3.9% gerak harga)
-TRAILING_PRICE_RATE = 0.006      # 0.006 = 0.60% gerak harga (= 3.0% ROI di lev 5x)
+# Trailing Stop Server-Side (Mengunci profit jika tercapai & mengikuti jika lari kencang)
+TRAILING_PRICE_RATE = 0.005      # Callback 0.50% gerak harga (= 2.5% ROI di lev 5x)
 
 EXCLUDED_PREFIXES = ("NCS", "NCFX", "NCSI", "NCCO", "NCM", "XAU", "XAG")
 
@@ -73,7 +72,6 @@ def is_order_size_valid(symbol, amount, price):
     return True
 
 def safe_create_order(symbol, order_type, side, amount, price=None, params=None):
-    """Membungkus create_order agar bug internal parser ccxt tidak menggagalkan eksekusi."""
     try:
         return exchange.create_order(
             symbol=symbol,
@@ -95,13 +93,6 @@ def add_indicators(df):
     df["ema20"] = df["close"].ewm(span=20, adjust=False).mean()
     df["ema50"] = df["close"].ewm(span=50, adjust=False).mean()
 
-    df["bb_mid"] = df["close"].rolling(20).mean()
-    df["bb_std"] = df["close"].rolling(20).std()
-    df["bb_upper"] = df["bb_mid"] + (2 * df["bb_std"])
-    df["bb_lower"] = df["bb_mid"] - (2 * df["bb_std"])
-    df["dc_high"] = df["high"].rolling(20).max()
-    df["dc_low"] = df["low"].rolling(20).min()
-
     delta = df["close"].diff()
     gain = (delta.where(delta > 0, 0)).rolling(14).mean()
     loss = (-delta.where(delta < 0, 0)).rolling(14).mean()
@@ -112,15 +103,15 @@ def add_indicators(df):
     high_close = np.abs(df["high"] - df["close"].shift())
     low_close = np.abs(df["low"] - df["close"].shift())
     tr = pd.concat([high_low, high_close, low_close], axis=1).max(axis=1)
-    atr = tr.rolling(14).mean()
+    df["atr"] = tr.rolling(14).mean()
 
     up_move = df["high"] - df["high"].shift()
     down_move = df["low"].shift() - df["low"]
     plus_dm = np.where((up_move > down_move) & (up_move > 0), up_move, 0.0)
     minus_dm = np.where((down_move > up_move) & (down_move > 0), down_move, 0.0)
 
-    plus_di = 100 * (pd.Series(plus_dm).rolling(14).mean() / atr)
-    minus_di = 100 * (pd.Series(minus_dm).rolling(14).mean() / atr)
+    plus_di = 100 * (pd.Series(plus_dm).rolling(14).mean() / df["atr"])
+    minus_di = 100 * (pd.Series(minus_dm).rolling(14).mean() / df["atr"])
     dx = (np.abs(plus_di - minus_di) / (plus_di + minus_di).replace(0, np.nan)) * 100
     df["adx"] = dx.rolling(14).mean()
 
@@ -147,16 +138,16 @@ def get_sorted_symbols():
     valid_coins.sort(key=lambda x: x[1])
     return [c[0] for c in valid_coins]
 
-def get_df_cached(symbol, timeframe, limit=70):
+def get_df_cached(symbol, timeframe, limit=80):
     key = (symbol, timeframe)
     if key in OHLCV_CACHE:
         return OHLCV_CACHE[key]
 
     for attempt in range(2):
         try:
-            time.sleep(0.55)
+            time.sleep(0.45)
             ohlcv = exchange.fetch_ohlcv(symbol, timeframe=timeframe, limit=limit)
-            if not ohlcv or len(ohlcv) < 55:
+            if not ohlcv or len(ohlcv) < 60:
                 OHLCV_CACHE[key] = None
                 return None
             df = add_indicators(pd.DataFrame(ohlcv, columns=["ts", "open", "high", "low", "close", "volume"]))
@@ -172,60 +163,56 @@ def get_df_cached(symbol, timeframe, limit=70):
     OHLCV_CACHE[key] = None
     return None
 
-def get_active_symbols_and_cleanup():
+def get_active_symbols():
     positions = exchange.fetch_positions()
-    time.sleep(0.4)
+    time.sleep(0.3)
     open_orders = exchange.fetch_open_orders()
 
     active_symbols = set()
-    active_pos_map = {}
-
     for p in positions:
-        contracts = abs(float(p.get("contracts") or 0))
-        if contracts > 0:
-            sym = p["symbol"]
-            active_symbols.add(sym)
-            active_pos_map[sym] = active_pos_map.get(sym, 0) + 1
-
-    orders_by_symbol = {}
+        if abs(float(p.get("contracts") or 0)) > 0:
+            active_symbols.add(p["symbol"])
     for o in open_orders:
-        sym = o["symbol"]
-        orders_by_symbol.setdefault(sym, []).append(o)
-
-    for sym, orders in orders_by_symbol.items():
-        active_symbols.add(sym)
-        limit_orders = [o for o in orders if o["type"] == "limit"]
-        if len(limit_orders) == 1 and sym not in active_pos_map:
-            print(f"[CLEANUP] Membatalkan sisa pending order gergaji pada {sym} (harga keluar garis).")
-            try:
-                exchange.cancel_all_orders(sym)
-                active_symbols.discard(sym)
-            except Exception as e:
-                print(f"Gagal membatalkan order {sym}: {e}")
-
+        active_symbols.add(o["symbol"])
     return active_symbols
 
 # ==========================================================
-# 6. STRATEGI 1: SNIPER TREN + TRAILING LOCK BERSIH +16% ROI
+# 6. MESIN HITUNG POTENSI SEBELUM ENTRY (SIKAT ATAU LEWATI!)
 # ==========================================================
-def check_and_execute_strategy_1(symbol, margin_per_slot, wide_mode=False):
-    df15 = get_df_cached(symbol, "15m", limit=70)
-    if df15 is None or len(df15) < 55:
+def evaluate_and_execute(symbol, margin_per_slot):
+    # A. Hitung Kekuatan Tren 15m (Wajib ADX >= 25 agar tidak masuk di pasar bolak-balik)
+    df15 = get_df_cached(symbol, "15m", limit=80)
+    if df15 is None or len(df15) < 60:
         return False
 
     c15 = df15.iloc[-2]
-    if pd.isna(c15["adx"]) or pd.isna(c15["ema50"]):
+    if pd.isna(c15["adx"]) or pd.isna(c15["ema50"]) or pd.isna(c15["atr"]):
         return False
 
-    adx_min = 20 if wide_mode else 25
-    trend_up = (c15["close"] > c15["ema20"] > c15["ema50"]) and (c15["adx"] >= adx_min)
-    trend_down = (c15["close"] < c15["ema20"] < c15["ema50"]) and (c15["adx"] >= adx_min)
+    if c15["adx"] < 25:
+        return False  # Pasar lemah / sideways -> LEWATI
 
-    if not trend_up and not trend_down:
+    trend_up_15 = c15["close"] > c15["ema20"] > c15["ema50"]
+    trend_down_15 = c15["close"] < c15["ema20"] < c15["ema50"]
+    if not trend_up_15 and not trend_down_15:
         return False
 
-    df5 = get_df_cached(symbol, "5m", limit=70)
-    if df5 is None or len(df5) < 55:
+    # B. Wajib Selaras dengan Tren Besar 1 Jam (1H)
+    df1h = get_df_cached(symbol, "1h", limit=65)
+    if df1h is None or len(df1h) < 55:
+        return False
+    c1h = df1h.iloc[-2]
+    if pd.isna(c1h["ema50"]):
+        return False
+
+    if trend_up_15 and not (c1h["close"] > c1h["ema20"] > c1h["ema50"]):
+        return False
+    if trend_down_15 and not (c1h["close"] < c1h["ema20"] < c1h["ema50"]):
+        return False
+
+    # C. Hitung Kualitas Candle & Pantulan di 5 Menit (5m)
+    df5 = get_df_cached(symbol, "5m", limit=80)
+    if df5 is None or len(df5) < 60:
         return False
 
     c5 = df5.iloc[-2]
@@ -233,32 +220,65 @@ def check_and_execute_strategy_1(symbol, margin_per_slot, wide_mode=False):
     if pd.isna(c5["rsi"]) or pd.isna(c5["vol_ma20"]):
         return False
 
-    vol_mult = 1.25 if wide_mode else 1.50
-    strong_volume = c5["volume"] > (c5["vol_ma20"] * vol_mult)
+    # Filter Anti-Ekor Panjang (Choppy Wick Filter): Badan candle harus >= 45% dari total tinggi candle
+    candle_range = c5["high"] - c5["low"]
+    candle_body = abs(c5["close"] - c5["open"])
+    if candle_range <= 0 or (candle_body / candle_range) < 0.45:
+        return False  # Candle berekor panjang / ragu-ragu -> LEWATI
 
-    pullback_long = (prev5["low"] <= prev5["ema20"] * 1.003) and (c5["close"] > c5["ema20"]) and (c5["close"] > c5["open"])
-    breakout_long = (c5["close"] > df5["high"].iloc[-12:-2].max())
-    rsi_ok_long = 46 <= c5["rsi"] <= (70 if wide_mode else 66)
+    # Volume harus di atas rata-rata
+    if c5["volume"] < (c5["vol_ma20"] * 1.25):
+        return False
 
-    pullback_short = (prev5["high"] >= prev5["ema20"] * 0.997) and (c5["close"] < c5["ema20"]) and (c5["close"] < c5["open"])
-    breakout_short = (c5["close"] < df5["low"].iloc[-12:-2].min())
-    rsi_ok_short = (30 if wide_mode else 34) <= c5["rsi"] <= 54
+    # Jarak harga saat ini ke EMA 20 tidak boleh sudah lari jauh (wajib dekat area pantulan <= 0.8%)
+    if abs(c5["close"] - c5["ema20"]) / c5["close"] > 0.008:
+        return False
 
     side = None
-    if trend_up and strong_volume and rsi_ok_long and (pullback_long or (wide_mode and breakout_long)):
-        side = "buy"
-    elif trend_down and strong_volume and rsi_ok_short and (pullback_short or (wide_mode and breakout_short)):
-        side = "sell"
+    if trend_up_15 and (46 <= c5["rsi"] <= 62):
+        if (prev5["low"] <= prev5["ema20"] * 1.003) and (c5["close"] > c5["ema20"]) and (c5["close"] > c5["open"]):
+            side = "buy"
+    elif trend_down_15 and (38 <= c5["rsi"] <= 54):
+        if (prev5["high"] >= prev5["ema20"] * 0.997) and (c5["close"] < c5["ema20"]) and (c5["close"] < c5["open"]):
+            side = "sell"
 
     if not side:
         return False
 
+    # D. HITUNG MATEMATIKA RISIKO (SL ALAMI) VS RUANG POTENSI PROFIT (CLEARANCE)
     ticker = exchange.fetch_ticker(symbol)
     if not ticker or not ticker.get("last"):
         return False
     entry_price = float(ticker["last"])
-    amount = safe_amount(symbol, (margin_per_slot * LEVERAGE) / entry_price)
 
+    # Hitung Swing Low/High 12 candle terakhir (1 jam terakhir di 5m) sebagai batas SL alami
+    swing_low = df5["low"].iloc[-14:-1].min()
+    swing_high = df5["high"].iloc[-14:-1].max()
+
+    # Hitung Tembok Resistensi/Support 60 candle terakhir (5 jam terakhir di 5m)
+    wall_high = df5["high"].iloc[-60:-2].max()
+    wall_low = df5["low"].iloc[-60:-2].min()
+
+    if side == "buy":
+        raw_sl_pct = (entry_price - (swing_low * 0.998)) / entry_price
+        potential_profit_pct = (wall_high - entry_price) / entry_price
+    else:
+        raw_sl_pct = ((swing_high * 1.002) - entry_price) / entry_price
+        potential_profit_pct = (entry_price - wall_low) / entry_price
+
+    # 1. Cek apakah jarak SL alami masuk akal (antara 1.0% s/d 2.2% gerak harga = -5% s/d -11% ROI)
+    if not (MIN_SL_PRICE_PCT <= raw_sl_pct <= MAX_SL_PRICE_PCT):
+        print(f"[LEWATI {symbol}] Jarak SL alami ({raw_sl_pct*100:.2f}%) di luar batas aman 1.0%-2.2%.")
+        return False
+
+    # 2. Cek apakah ruang potensi profit minimal 1.6x dari jarak SL (Risk-to-Reward >= 1 : 1.6)
+    rr_ratio = potential_profit_pct / raw_sl_pct
+    if rr_ratio < MIN_RR_RATIO:
+        print(f"[LEWATI {symbol}] Ruang profit mentok tembok (R:R hanya 1:{rr_ratio:.2f}, wajib >= 1:{MIN_RR_RATIO}).")
+        return False
+
+    # LOLOS SEMUA HITUNGAN! -> SIKAT!
+    amount = safe_amount(symbol, (margin_per_slot * LEVERAGE) / entry_price)
     if not is_order_size_valid(symbol, amount, entry_price):
         return False
 
@@ -268,17 +288,16 @@ def check_and_execute_strategy_1(symbol, margin_per_slot, wide_mode=False):
     exchange.set_leverage(LEVERAGE, symbol, params={"side": pos_side})
     time.sleep(0.3)
 
-    sl_move = SL_ROI_PCT / LEVERAGE
-    act_move = TRAILING_ACTIVATION_ROI / LEVERAGE
+    # Target aktivasi trailing dipasang di 1.5x jarak SL (minimal +2.0% gerak harga = +10% ROI)
+    target_act_pct = max(0.020, raw_sl_pct * 1.50)
 
     if side == "buy":
-        sl_price = safe_price(symbol, entry_price * (1 - sl_move))
-        act_price = safe_price(symbol, entry_price * (1 + act_move))
+        sl_price = safe_price(symbol, entry_price * (1 - raw_sl_pct))
+        act_price = safe_price(symbol, entry_price * (1 + target_act_pct))
     else:
-        sl_price = safe_price(symbol, entry_price * (1 + sl_move))
-        act_price = safe_price(symbol, entry_price * (1 - act_move))
+        sl_price = safe_price(symbol, entry_price * (1 + raw_sl_pct))
+        act_price = safe_price(symbol, entry_price * (1 - target_act_pct))
 
-    # 1. Buka Posisi Market + Stop Loss Awal (-11% ROI) dengan parameter stopPrice standar BingX
     safe_create_order(
         symbol=symbol,
         order_type="market",
@@ -294,7 +313,6 @@ def check_and_execute_strategy_1(symbol, margin_per_slot, wide_mode=False):
     )
     time.sleep(0.5)
 
-    # 2. Pasang Trailing Stop Server-Side dengan parameter wajib BingX: 'priceRate' & 'activationPrice'
     safe_create_order(
         symbol=symbol,
         order_type="TRAILING_STOP_MARKET",
@@ -308,95 +326,19 @@ def check_and_execute_strategy_1(symbol, margin_per_slot, wide_mode=False):
         },
     )
 
-    mode_label = "LEBAR" if wide_mode else "SELEKTIF"
-    print(f"[STRATEGI 1 - {mode_label}] Entry {pos_side} {symbol} @ {entry_price} | SL: {sl_price} | Trailing Aktif: {act_price}")
+    sl_roi = raw_sl_pct * LEVERAGE * 100
+    tp_roi = (target_act_pct - TRAILING_PRICE_RATE) * LEVERAGE * 100
+    print(f"[SIKAT {pos_side}] {symbol} @ {entry_price} | SL: {sl_price} (-{sl_roi:.1f}% ROI) | Kunci Trailing: {act_price} (Lantai +{tp_roi:.1f}% ROI) | R:R 1:{rr_ratio:.1f}")
     return True
 
 # ==========================================================
-# 7. STRATEGI 2: KOIN GERGAJI ATAP & LANTAI (2 ARAH)
-# ==========================================================
-def check_and_execute_strategy_2_gergaji(symbol, margin_per_slot):
-    margin_per_side = margin_per_slot / 2
-    df = get_df_cached(symbol, "15m", limit=70)
-    if df is None or len(df) < 55:
-        return False
-
-    last = df.iloc[-2]
-    if pd.isna(last["adx"]) or pd.isna(last["bb_upper"]) or last["adx"] >= 20:
-        return False
-
-    atap = (last["bb_upper"] + last["dc_high"]) / 2
-    lantai = (last["bb_lower"] + last["dc_low"]) / 2
-    if lantai <= 0 or atap <= lantai:
-        return False
-
-    lebar_lorong_pct = (atap - lantai) / lantai
-    if not (0.048 <= lebar_lorong_pct <= 0.10):
-        return False
-
-    posisi_relatif = (last["close"] - lantai) / (atap - lantai)
-    if not (0.30 <= posisi_relatif <= 0.70):
-        return False
-
-    sl_move = SL_ROI_PCT / LEVERAGE
-    tp_move = TP_GERGAJI_ROI_PCT / LEVERAGE
-
-    buy_entry = safe_price(symbol, lantai)
-    buy_sl = safe_price(symbol, buy_entry * (1 - sl_move))
-    buy_tp = safe_price(symbol, buy_entry * (1 + tp_move))
-    buy_amt = safe_amount(symbol, (margin_per_side * LEVERAGE) / buy_entry)
-
-    sell_entry = safe_price(symbol, atap)
-    sell_sl = safe_price(symbol, sell_entry * (1 + sl_move))
-    sell_tp = safe_price(symbol, sell_entry * (1 - tp_move))
-    sell_amt = safe_amount(symbol, (margin_per_side * LEVERAGE) / sell_entry)
-
-    if not is_order_size_valid(symbol, buy_amt, buy_entry) or not is_order_size_valid(symbol, sell_amt, sell_entry):
-        return False
-
-    exchange.set_leverage(LEVERAGE, symbol, params={"side": "LONG"})
-    time.sleep(0.3)
-    exchange.set_leverage(LEVERAGE, symbol, params={"side": "SHORT"})
-    time.sleep(0.3)
-
-    safe_create_order(
-        symbol=symbol,
-        order_type="limit",
-        side="buy",
-        amount=buy_amt,
-        price=buy_entry,
-        params={
-            "positionSide": "LONG",
-            "takeProfit": {"stopPrice": buy_tp, "workingType": "MARK_PRICE"},
-            "stopLoss": {"stopPrice": buy_sl, "workingType": "MARK_PRICE"},
-        },
-    )
-    time.sleep(0.4)
-
-    safe_create_order(
-        symbol=symbol,
-        order_type="limit",
-        side="sell",
-        amount=sell_amt,
-        price=sell_entry,
-        params={
-            "positionSide": "SHORT",
-            "takeProfit": {"stopPrice": sell_tp, "workingType": "MARK_PRICE"},
-            "stopLoss": {"stopPrice": sell_sl, "workingType": "MARK_PRICE"},
-        },
-    )
-
-    print(f"[STRATEGI 2 - GERGAJI] Pasang 2 Arah {symbol} | Lantai Buy: {buy_entry} (TP {buy_tp}) | Atap Sell: {sell_entry} (TP {sell_tp})")
-    return True
-
-# ==========================================================
-# 8. ORCHESTRATOR UTAMA
+# 7. ORCHESTRATOR UTAMA
 # ==========================================================
 def run_bot():
-    print("=== MEMULAI PEMINDAIAN BINGX FUTURES ===")
+    print("=== MEMULAI PEMINDAIAN & HITUNG POTENSI BINGX ===")
     exchange.load_markets()
 
-    active_symbols = get_active_symbols_and_cleanup()
+    active_symbols = get_active_symbols()
     slots_available = MAX_ACTIVE_SLOTS - len(active_symbols)
 
     print(f"Slot Terpakai: {len(active_symbols)}/{MAX_ACTIVE_SLOTS} | Koin Aktif: {list(active_symbols)}")
@@ -415,54 +357,23 @@ def run_bot():
         return
 
     symbols = get_sorted_symbols()
-    print(f"Total koin KRIPTO > 1M USDT ditemukan: {len(symbols)} (Diurutkan dari terkecil/lincah)")
+    print(f"Total koin KRIPTO > 1M USDT dipindai: {len(symbols)} (Diurutkan dari terkecil/lincah)")
 
     entries_made = 0
-
-    for sym in symbols[:50]:
+    for sym in symbols:
         if entries_made >= slots_available or usdt_free < margin_per_slot:
             break
         if sym in active_symbols:
             continue
         try:
-            if check_and_execute_strategy_1(sym, margin_per_slot, wide_mode=False):
+            if evaluate_and_execute(sym, margin_per_slot):
                 active_symbols.add(sym)
                 entries_made += 1
                 usdt_free -= margin_per_slot
         except Exception as e:
-            print(f"Skip {sym} (Tahap 1): {e}")
+            print(f"Skip {sym}: {e}")
 
-    if entries_made == 0 and slots_available > 0:
-        print("Tahap 1 sepi sinyal -> Memperlebar pemindaian Strategi 1...")
-        for sym in symbols:
-            if entries_made >= slots_available or usdt_free < margin_per_slot:
-                break
-            if sym in active_symbols:
-                continue
-            try:
-                if check_and_execute_strategy_1(sym, margin_per_slot, wide_mode=True):
-                    active_symbols.add(sym)
-                    entries_made += 1
-                    usdt_free -= margin_per_slot
-            except Exception as e:
-                print(f"Skip {sym} (Tahap 2): {e}")
-
-    if entries_made == 0 and slots_available > 0:
-        print("Pasar sideways -> Memindai Koin Gergaji (Strategi 2)...")
-        for sym in symbols[:94]:
-            if entries_made >= slots_available or usdt_free < margin_per_slot:
-                break
-            if sym in active_symbols:
-                continue
-            try:
-                if check_and_execute_strategy_2_gergaji(sym, margin_per_slot):
-                    active_symbols.add(sym)
-                    entries_made += 1
-                    usdt_free -= margin_per_slot
-            except Exception as e:
-                print(f"Skip {sym} (Tahap 3 Gergaji): {e}")
-
-    print(f"=== SIKLUS SELESAI | Transaksi Baru Dibuka: {entries_made} ===")
+    print(f"=== SIKLUS SELESAI | Transaksi Layak Dieksekusi: {entries_made} ===")
 
 if __name__ == "__main__":
     run_bot()
