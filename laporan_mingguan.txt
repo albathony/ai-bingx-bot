@@ -1,12 +1,12 @@
 ==========================================
   LAPORAN BOT FINAL 15M (1-CANDLE JEJAK)  
 ==========================================
-UPDATE TERAKHIR : 2026-12-24 09:55:52 WIB
-Koin Terkunci   : HOME-USDT (SL Beruntun: 0/2)
+UPDATE TERAKHIR : 2026-12-24 10:01:13 WIB
+Koin Terkunci   : SKYAI-USDT (SL Beruntun: 0/2)
 Saldo Tersedia  : 1.9980 USDT
 Ekuitas Saat Ini: 1.9980 USDT
 Perubahan Harian: +0.00%
-Slot Aktif      : 0/1 (Max 95% x 3x | Risk 4%)
+Slot Aktif      : 1/1 (Max 95% x 3x | Risk 4%)
 Status 15m & Analisis Jejak:
-- HOME-USDT: analisa 15m: candle [H+] belum konsisten (2L/1S dari 5x) | AKTIF AYUNAN NAIK-TURUN EKSTREM (Rentang 8.2% / 6j) | Lebar 15m/1j: 2.09%/2.06%
+- SKYAI-USDT: ENTRY SHORT (1-candle [EB] terbukti SHORT (7/9x = 78%, avg -5.5%)) | SL 4.20% | AKTIF AYUNAN NAIK-TURUN EKSTREM (Rentang 33.9% / 6j) | Lebar 15m/1j: 5.81%/4.86%
 ==========================================
