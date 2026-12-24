@@ -5,7 +5,7 @@ import pandas as pd
 import numpy as np
 
 # ==========================================================
-# 1. KONFIGURASI UTAMA (FINAL v3 - CACHE DATA & ANTI-LIMIT)
+# 1. KONFIGURASI UTAMA (FINAL v4 - FIX PRECISION & MIN LOT)
 # ==========================================================
 API_KEY = os.getenv("BINGX_API_KEY", "MASUKKAN_API_KEY_ANDA")
 SECRET_KEY = os.getenv("BINGX_SECRET_KEY", "MASUKKAN_SECRET_KEY_ANDA")
@@ -32,18 +32,47 @@ exchange = ccxt.bingx({
     "apiKey": API_KEY,
     "secret": SECRET_KEY,
     "enableRateLimit": True,
-    "rateLimit": 300,
+    "rateLimit": 450,
     "options": {
         "defaultType": "swap",
         "hedged": True,
     },
 })
 
-# Cache memori sementara agar data candle tidak ditarik berulang-ulang di Tahap 1, 2, 3
 OHLCV_CACHE = {}
 
 # ==========================================================
-# 3. FUNGSI INDIKATOR TEKNIKAL
+# 3. HELPER PEMBULATAN AMAN (ANTI 'NoneType' ERROR)
+# ==========================================================
+def safe_price(symbol, price):
+    try:
+        res = exchange.price_to_precision(symbol, price)
+        return float(res) if res is not None else round(float(price), 6)
+    except Exception:
+        return round(float(price), 6)
+
+def safe_amount(symbol, amount):
+    try:
+        res = exchange.amount_to_precision(symbol, amount)
+        return float(res) if res is not None else 0.0
+    except Exception:
+        return 0.0
+
+def is_order_size_valid(symbol, amount, price):
+    if amount <= 0 or price <= 0:
+        return False
+    market = exchange.market(symbol) or {}
+    limits = market.get("limits") or {}
+    min_amt = float((limits.get("amount") or {}).get("min") or 0)
+    min_cost = float((limits.get("cost") or {}).get("min") or 5.0)
+    if min_amt > 0 and amount < min_amt:
+        return False
+    if (amount * price) < min_cost:
+        return False
+    return True
+
+# ==========================================================
+# 4. FUNGSI INDIKATOR TEKNIKAL
 # ==========================================================
 def add_indicators(df):
     df["ema20"] = df["close"].ewm(span=20, adjust=False).mean()
@@ -82,7 +111,7 @@ def add_indicators(df):
     return df
 
 # ==========================================================
-# 4. PEMINDAI KOIN & PENGAMBIL DATA DENGAN CACHE
+# 5. PEMINDAI KOIN & PENGAMBIL DATA DENGAN CACHE
 # ==========================================================
 def get_sorted_symbols():
     tickers = exchange.fetch_tickers()
@@ -91,11 +120,9 @@ def get_sorted_symbols():
     for symbol, data in tickers.items():
         if not symbol.endswith(":USDT"):
             continue
-
         base_coin = symbol.split("/")[0].upper()
         if base_coin.startswith(EXCLUDED_PREFIXES):
             continue
-
         vol = float(data.get("quoteVolume") or 0)
         if vol >= MIN_VOLUME_USDT:
             valid_coins.append((symbol, vol))
@@ -104,14 +131,13 @@ def get_sorted_symbols():
     return [c[0] for c in valid_coins]
 
 def get_df_cached(symbol, timeframe, limit=70):
-    """Menarik data candle sekali saja dan menyimpannya di memori agar hemat kuota API."""
     key = (symbol, timeframe)
     if key in OHLCV_CACHE:
         return OHLCV_CACHE[key]
 
     for attempt in range(2):
         try:
-            time.sleep(0.4)
+            time.sleep(0.6)
             ohlcv = exchange.fetch_ohlcv(symbol, timeframe=timeframe, limit=limit)
             if not ohlcv or len(ohlcv) < 55:
                 OHLCV_CACHE[key] = None
@@ -122,8 +148,7 @@ def get_df_cached(symbol, timeframe, limit=70):
         except Exception as e:
             err_msg = str(e)
             if "100410" in err_msg or "Too many requests" in err_msg:
-                print(f"Rate limit di {symbol}, jeda 4 detik...")
-                time.sleep(4)
+                time.sleep(5)
             else:
                 OHLCV_CACHE[key] = None
                 return None
@@ -132,7 +157,7 @@ def get_df_cached(symbol, timeframe, limit=70):
 
 def get_active_symbols_and_cleanup():
     positions = exchange.fetch_positions()
-    time.sleep(0.3)
+    time.sleep(0.4)
     open_orders = exchange.fetch_open_orders()
 
     active_symbols = set()
@@ -164,16 +189,9 @@ def get_active_symbols_and_cleanup():
     return active_symbols
 
 # ==========================================================
-# 5. STRATEGI 1: SNIPER TREN + TRAILING LOCK BERSIH +16% ROI
+# 6. STRATEGI 1: SNIPER TREN + TRAILING LOCK BERSIH +16% ROI
 # ==========================================================
 def check_and_execute_strategy_1(symbol, margin_per_slot, wide_mode=False):
-    market = exchange.market(symbol)
-    if not market:
-        return False
-    min_notional = float((market.get("limits") or {}).get("cost", {}).get("min") or 5.0)
-    if (margin_per_slot * LEVERAGE) < min_notional:
-        return False
-
     df15 = get_df_cached(symbol, "15m", limit=70)
     if df15 is None or len(df15) < 55:
         return False
@@ -218,28 +236,30 @@ def check_and_execute_strategy_1(symbol, margin_per_slot, wide_mode=False):
     if not side:
         return False
 
-    pos_side = "LONG" if side == "buy" else "SHORT"
-    close_side = "sell" if side == "buy" else "buy"
-
-    exchange.set_leverage(LEVERAGE, symbol, params={"side": pos_side})
-    time.sleep(0.2)
     ticker = exchange.fetch_ticker(symbol)
     if not ticker or not ticker.get("last"):
         return False
     entry_price = float(ticker["last"])
-    amount = float(exchange.amount_to_precision(symbol, (margin_per_slot * LEVERAGE) / entry_price))
-    if amount <= 0:
+    amount = safe_amount(symbol, (margin_per_slot * LEVERAGE) / entry_price)
+
+    if not is_order_size_valid(symbol, amount, entry_price):
         return False
+
+    pos_side = "LONG" if side == "buy" else "SHORT"
+    close_side = "sell" if side == "buy" else "buy"
+
+    exchange.set_leverage(LEVERAGE, symbol, params={"side": pos_side})
+    time.sleep(0.3)
 
     sl_move = SL_ROI_PCT / LEVERAGE
     act_move = TRAILING_ACTIVATION_ROI / LEVERAGE
 
     if side == "buy":
-        sl_price = float(exchange.price_to_precision(symbol, entry_price * (1 - sl_move)))
-        act_price = float(exchange.price_to_precision(symbol, entry_price * (1 + act_move)))
+        sl_price = safe_price(symbol, entry_price * (1 - sl_move))
+        act_price = safe_price(symbol, entry_price * (1 + act_move))
     else:
-        sl_price = float(exchange.price_to_precision(symbol, entry_price * (1 + sl_move)))
-        act_price = float(exchange.price_to_precision(symbol, entry_price * (1 - act_move)))
+        sl_price = safe_price(symbol, entry_price * (1 + sl_move))
+        act_price = safe_price(symbol, entry_price * (1 - act_move))
 
     exchange.create_order(
         symbol=symbol,
@@ -251,7 +271,7 @@ def check_and_execute_strategy_1(symbol, margin_per_slot, wide_mode=False):
             "stopLoss": {"stopLossPrice": sl_price, "price": sl_price, "workingType": "MARK_PRICE"},
         },
     )
-    time.sleep(0.3)
+    time.sleep(0.4)
 
     exchange.create_order(
         symbol=symbol,
@@ -271,17 +291,10 @@ def check_and_execute_strategy_1(symbol, margin_per_slot, wide_mode=False):
     return True
 
 # ==========================================================
-# 6. STRATEGI 2: KOIN GERGAJI ATAP & LANTAI (2 ARAH)
+# 7. STRATEGI 2: KOIN GERGAJI ATAP & LANTAI (2 ARAH)
 # ==========================================================
 def check_and_execute_strategy_2_gergaji(symbol, margin_per_slot):
     margin_per_side = margin_per_slot / 2
-    market = exchange.market(symbol)
-    if not market:
-        return False
-    min_notional = float((market.get("limits") or {}).get("cost", {}).get("min") or 5.0)
-    if (margin_per_side * LEVERAGE) < min_notional:
-        return False
-
     df = get_df_cached(symbol, "15m", limit=70)
     if df is None or len(df) < 55:
         return False
@@ -306,23 +319,23 @@ def check_and_execute_strategy_2_gergaji(symbol, margin_per_slot):
     sl_move = SL_ROI_PCT / LEVERAGE
     tp_move = TP_GERGAJI_ROI_PCT / LEVERAGE
 
-    buy_entry = float(exchange.price_to_precision(symbol, lantai))
-    buy_sl = float(exchange.price_to_precision(symbol, buy_entry * (1 - sl_move)))
-    buy_tp = float(exchange.price_to_precision(symbol, buy_entry * (1 + tp_move)))
-    buy_amt = float(exchange.amount_to_precision(symbol, (margin_per_side * LEVERAGE) / buy_entry))
+    buy_entry = safe_price(symbol, lantai)
+    buy_sl = safe_price(symbol, buy_entry * (1 - sl_move))
+    buy_tp = safe_price(symbol, buy_entry * (1 + tp_move))
+    buy_amt = safe_amount(symbol, (margin_per_side * LEVERAGE) / buy_entry)
 
-    sell_entry = float(exchange.price_to_precision(symbol, atap))
-    sell_sl = float(exchange.price_to_precision(symbol, sell_entry * (1 + sl_move)))
-    sell_tp = float(exchange.price_to_precision(symbol, sell_entry * (1 - tp_move)))
-    sell_amt = float(exchange.amount_to_precision(symbol, (margin_per_side * LEVERAGE) / sell_entry))
+    sell_entry = safe_price(symbol, atap)
+    sell_sl = safe_price(symbol, sell_entry * (1 + sl_move))
+    sell_tp = safe_price(symbol, sell_entry * (1 - tp_move))
+    sell_amt = safe_amount(symbol, (margin_per_side * LEVERAGE) / sell_entry)
 
-    if buy_amt <= 0 or sell_amt <= 0:
+    if not is_order_size_valid(symbol, buy_amt, buy_entry) or not is_order_size_valid(symbol, sell_amt, sell_entry):
         return False
 
     exchange.set_leverage(LEVERAGE, symbol, params={"side": "LONG"})
-    time.sleep(0.2)
+    time.sleep(0.3)
     exchange.set_leverage(LEVERAGE, symbol, params={"side": "SHORT"})
-    time.sleep(0.2)
+    time.sleep(0.3)
 
     exchange.create_order(
         symbol=symbol,
@@ -336,7 +349,7 @@ def check_and_execute_strategy_2_gergaji(symbol, margin_per_slot):
             "stopLoss": {"stopLossPrice": buy_sl, "price": buy_sl, "workingType": "MARK_PRICE"},
         },
     )
-    time.sleep(0.3)
+    time.sleep(0.4)
 
     exchange.create_order(
         symbol=symbol,
@@ -355,7 +368,7 @@ def check_and_execute_strategy_2_gergaji(symbol, margin_per_slot):
     return True
 
 # ==========================================================
-# 7. ORCHESTRATOR UTAMA
+# 8. ORCHESTRATOR UTAMA
 # ==========================================================
 def run_bot():
     print("=== MEMULAI PEMINDAIAN BINGX FUTURES ===")
