@@ -5,7 +5,7 @@ import pandas as pd
 import numpy as np
 
 # ==========================================================
-# 1. KONFIGURASI UTAMA (FINAL v5 - FIX CCXT ORDER PARSER)
+# 1. KONFIGURASI UTAMA (FINAL v6 - AUDIT API BINGX V2)
 # ==========================================================
 API_KEY = os.getenv("BINGX_API_KEY", "MASUKKAN_API_KEY_ANDA")
 SECRET_KEY = os.getenv("BINGX_SECRET_KEY", "MASUKKAN_SECRET_KEY_ANDA")
@@ -20,8 +20,9 @@ SL_ROI_PCT = 0.11                # Stop Loss -11% ROI (-2.2% gerak harga, tahan 
 TP_GERGAJI_ROI_PCT = 0.165       # TP Tetap +16.5% ROI (bersih ~16% setelah fee)
 
 # Strategi 1: Trailing baru aktif setelah profit besar, lantai bersih terkunci di +16% ROI
+# BingX API v2 memakai format desimal untuk priceRate: 0.006 = 0.60% gerak harga (= 3.0% ROI di lev 5x)
 TRAILING_ACTIVATION_ROI = 0.195  # Aktif di +19.5% ROI (+3.9% gerak harga)
-TRAILING_CALLBACK_RATE = 0.60    # Callback 0.60% gerak harga (= 3.0% ROI di lev 5x)
+TRAILING_PRICE_RATE = 0.006      # 0.006 = 0.60% gerak harga (= 3.0% ROI di lev 5x)
 
 EXCLUDED_PREFIXES = ("NCS", "NCFX", "NCSI", "NCCO", "NCM", "XAU", "XAG")
 
@@ -72,7 +73,7 @@ def is_order_size_valid(symbol, amount, price):
     return True
 
 def safe_create_order(symbol, order_type, side, amount, price=None, params=None):
-    """Membungkus create_order agar bug internal parser ccxt ('NoneType' has no attribute 'find') tidak menggagalkan transaksi."""
+    """Membungkus create_order agar bug internal parser ccxt tidak menggagalkan eksekusi."""
     try:
         return exchange.create_order(
             symbol=symbol,
@@ -84,7 +85,6 @@ def safe_create_order(symbol, order_type, side, amount, price=None, params=None)
         )
     except AttributeError as ae:
         if "'NoneType' object has no attribute 'find'" in str(ae):
-            # Order sudah diterima server BingX, hanya parser respons ccxt yang gagal membaca timestamp kosong
             return {"status": "submitted_with_parser_warning"}
         raise ae
 
@@ -278,7 +278,7 @@ def check_and_execute_strategy_1(symbol, margin_per_slot, wide_mode=False):
         sl_price = safe_price(symbol, entry_price * (1 + sl_move))
         act_price = safe_price(symbol, entry_price * (1 - act_move))
 
-    # 1. Buka Posisi + SL Awal (-11% ROI)
+    # 1. Buka Posisi Market + Stop Loss Awal (-11% ROI) dengan parameter stopPrice standar BingX
     safe_create_order(
         symbol=symbol,
         order_type="market",
@@ -286,12 +286,15 @@ def check_and_execute_strategy_1(symbol, margin_per_slot, wide_mode=False):
         amount=amount,
         params={
             "positionSide": pos_side,
-            "stopLoss": {"stopLossPrice": sl_price, "price": sl_price, "workingType": "MARK_PRICE"},
+            "stopLoss": {
+                "stopPrice": sl_price,
+                "workingType": "MARK_PRICE",
+            },
         },
     )
     time.sleep(0.5)
 
-    # 2. Pasang Trailing Stop Server-Side (Aktif +19.5% ROI, Callback 3% ROI -> Lantai bersih +16% ROI)
+    # 2. Pasang Trailing Stop Server-Side dengan parameter wajib BingX: 'priceRate' & 'activationPrice'
     safe_create_order(
         symbol=symbol,
         order_type="TRAILING_STOP_MARKET",
@@ -300,7 +303,7 @@ def check_and_execute_strategy_1(symbol, margin_per_slot, wide_mode=False):
         params={
             "positionSide": pos_side,
             "activationPrice": act_price,
-            "callbackRate": TRAILING_CALLBACK_RATE,
+            "priceRate": TRAILING_PRICE_RATE,
             "workingType": "CONTRACT_PRICE",
         },
     )
@@ -364,8 +367,8 @@ def check_and_execute_strategy_2_gergaji(symbol, margin_per_slot):
         price=buy_entry,
         params={
             "positionSide": "LONG",
-            "takeProfit": {"takeProfitPrice": buy_tp, "price": buy_tp, "workingType": "MARK_PRICE"},
-            "stopLoss": {"stopLossPrice": buy_sl, "price": buy_sl, "workingType": "MARK_PRICE"},
+            "takeProfit": {"stopPrice": buy_tp, "workingType": "MARK_PRICE"},
+            "stopLoss": {"stopPrice": buy_sl, "workingType": "MARK_PRICE"},
         },
     )
     time.sleep(0.4)
@@ -378,8 +381,8 @@ def check_and_execute_strategy_2_gergaji(symbol, margin_per_slot):
         price=sell_entry,
         params={
             "positionSide": "SHORT",
-            "takeProfit": {"takeProfitPrice": sell_tp, "price": sell_tp, "workingType": "MARK_PRICE"},
-            "stopLoss": {"stopLossPrice": sell_sl, "price": sell_sl, "workingType": "MARK_PRICE"},
+            "takeProfit": {"stopPrice": sell_tp, "workingType": "MARK_PRICE"},
+            "stopLoss": {"stopPrice": sell_sl, "workingType": "MARK_PRICE"},
         },
     )
 
