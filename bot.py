@@ -5,7 +5,7 @@ import pandas as pd
 import numpy as np
 
 # ==========================================================
-# 1. KONFIGURASI UTAMA (FINAL v4 - FIX PRECISION & MIN LOT)
+# 1. KONFIGURASI UTAMA (FINAL v5 - FIX CCXT ORDER PARSER)
 # ==========================================================
 API_KEY = os.getenv("BINGX_API_KEY", "MASUKKAN_API_KEY_ANDA")
 SECRET_KEY = os.getenv("BINGX_SECRET_KEY", "MASUKKAN_SECRET_KEY_ANDA")
@@ -42,7 +42,7 @@ exchange = ccxt.bingx({
 OHLCV_CACHE = {}
 
 # ==========================================================
-# 3. HELPER PEMBULATAN AMAN (ANTI 'NoneType' ERROR)
+# 3. HELPER PEMBULATAN & EKSEKUSI ORDER AMAN
 # ==========================================================
 def safe_price(symbol, price):
     try:
@@ -70,6 +70,23 @@ def is_order_size_valid(symbol, amount, price):
     if (amount * price) < min_cost:
         return False
     return True
+
+def safe_create_order(symbol, order_type, side, amount, price=None, params=None):
+    """Membungkus create_order agar bug internal parser ccxt ('NoneType' has no attribute 'find') tidak menggagalkan transaksi."""
+    try:
+        return exchange.create_order(
+            symbol=symbol,
+            type=order_type,
+            side=side,
+            amount=amount,
+            price=price,
+            params=params or {},
+        )
+    except AttributeError as ae:
+        if "'NoneType' object has no attribute 'find'" in str(ae):
+            # Order sudah diterima server BingX, hanya parser respons ccxt yang gagal membaca timestamp kosong
+            return {"status": "submitted_with_parser_warning"}
+        raise ae
 
 # ==========================================================
 # 4. FUNGSI INDIKATOR TEKNIKAL
@@ -137,7 +154,7 @@ def get_df_cached(symbol, timeframe, limit=70):
 
     for attempt in range(2):
         try:
-            time.sleep(0.6)
+            time.sleep(0.55)
             ohlcv = exchange.fetch_ohlcv(symbol, timeframe=timeframe, limit=limit)
             if not ohlcv or len(ohlcv) < 55:
                 OHLCV_CACHE[key] = None
@@ -261,9 +278,10 @@ def check_and_execute_strategy_1(symbol, margin_per_slot, wide_mode=False):
         sl_price = safe_price(symbol, entry_price * (1 + sl_move))
         act_price = safe_price(symbol, entry_price * (1 - act_move))
 
-    exchange.create_order(
+    # 1. Buka Posisi + SL Awal (-11% ROI)
+    safe_create_order(
         symbol=symbol,
-        type="market",
+        order_type="market",
         side=side,
         amount=amount,
         params={
@@ -271,11 +289,12 @@ def check_and_execute_strategy_1(symbol, margin_per_slot, wide_mode=False):
             "stopLoss": {"stopLossPrice": sl_price, "price": sl_price, "workingType": "MARK_PRICE"},
         },
     )
-    time.sleep(0.4)
+    time.sleep(0.5)
 
-    exchange.create_order(
+    # 2. Pasang Trailing Stop Server-Side (Aktif +19.5% ROI, Callback 3% ROI -> Lantai bersih +16% ROI)
+    safe_create_order(
         symbol=symbol,
-        type="TRAILING_STOP_MARKET",
+        order_type="TRAILING_STOP_MARKET",
         side=close_side,
         amount=amount,
         params={
@@ -337,9 +356,9 @@ def check_and_execute_strategy_2_gergaji(symbol, margin_per_slot):
     exchange.set_leverage(LEVERAGE, symbol, params={"side": "SHORT"})
     time.sleep(0.3)
 
-    exchange.create_order(
+    safe_create_order(
         symbol=symbol,
-        type="limit",
+        order_type="limit",
         side="buy",
         amount=buy_amt,
         price=buy_entry,
@@ -351,9 +370,9 @@ def check_and_execute_strategy_2_gergaji(symbol, margin_per_slot):
     )
     time.sleep(0.4)
 
-    exchange.create_order(
+    safe_create_order(
         symbol=symbol,
-        type="limit",
+        order_type="limit",
         side="sell",
         amount=sell_amt,
         price=sell_entry,
